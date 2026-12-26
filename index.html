@@ -277,11 +277,12 @@ async function renderTrack(cached){
  const cc=catCount();
  let h=`<div class="card"><h2>تقدّم الجرد</h2><table><tr><th>#</th><th>الشخص</th><th>أصنافه</th><th>تم جرده</th><th>النسبة</th><th>فيها فرق</th><th>آخر إدخال</th></tr>`;
  const rows=[];
+ const cm=rawCountedMap();for(const c in cm){const it=byCode[c];if(it)rows.push({n:cm[c].n,person:cm[c].person,it,e:{q:cm[c].q,t:cm[c].t,n:cm[c].note},d:+cm[c].q-it[5]})}
  CONFIG.persons.forEach((p,i)=>{const n=i+1,its=ALL[n].items||{};let tot=0;p.cats.forEach(c=>tot+=cc[c]||0);
-  let done=0,dif=0,last='';for(const code in its){const e=its[code];if(e.q===''||e.q==null)continue;const it=byCode[code];if(!it)continue;done++;const d=+e.q-it[5];if(Math.abs(d)>1e-9)dif++;if((e.t||'')>last)last=e.t;
-   rows.push({n,person:p.name||('الشخص '+n),it,e,d})}
+  let done=0,dif=0,last='',inh=0,outside=0;rows.forEach(r=>{if(p.cats.includes(r.it[0])){done++;if(r.n!==n)inh++;if(Math.abs(r.d)>1e-9)dif++}else if(r.n===n)outside++});
+  for(const c in its)if(hasQ(its[c])&&(its[c].t||'')>last)last=its[c].t;
   const pct=tot?Math.round(done*100/tot):0;
-  h+=`<tr><td class="c"><span class="pill" style="background:${COLORS[i]}">${n}</span></td><td>${esc(p.name||'—')}${ALL[n].err?' <span class="neg">(تعذّر التحميل)</span>':''}</td><td class="c">${tot}</td><td class="c">${done}</td><td><div class="prog" style="height:10px;border-radius:5px"><div style="width:${pct}%"></div></div><small>${pct}%</small></td><td class="c neg">${dif}</td><td class="c" style="font-size:12px">${last?new Date(last).toLocaleString('en-GB'):'—'}</td></tr>`});
+  h+=`<tr><td class="c"><span class="pill" style="background:${COLORS[i]}">${n}</span></td><td>${esc(p.name||'—')}${ALL[n].err?' <span class="neg">(تعذّر التحميل)</span>':''}</td><td class="c">${tot}</td><td class="c">${done}${inh?`<div style="font-size:11px;color:#127a3a" title="انجردت قبل ما تنتقل له، وباقية مجرودة">منها ${inh} جردها غيره</div>`:''}${outside?`<div style="font-size:11px;color:#9c6500" title="أصناف جردها وانتقلت لشخص ثاني، وتنحسب مجرودة عند الشخص الحالي">+${outside} انتقلت لغيره</div>`:''}</td><td><div class="prog" style="height:10px;border-radius:5px"><div style="width:${pct}%"></div></div><small>${pct}%</small></td><td class="c neg">${dif}</td><td class="c" style="font-size:12px">${last?new Date(last).toLocaleString('en-GB'):'—'}</td></tr>`});
  h+=`</table><div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn o" id="reload">↻ تحديث</button><button class="btn g" id="expAll">⬇ تصدير كل الجرد (Excel)</button></div></div>
  <div class="card"><h2>الأصناف المجرودة (<span id="tcount">${rows.length}</span>)</h2>
  <div class="tfilters" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
@@ -318,8 +319,9 @@ async function renderTrack(cached){
  $('#td').onchange=()=>{TF.d=$('#td').value;draw()};
  $('#tclear').onclick=()=>{TF.q='';TF.p='';TF.c='';TF.d='';TF.sort='';TF.dir=1;renderTrackFromCache()};
  warnLoad();draw();$('#reload').onclick=renderTrack;
- $('#expAll').onclick=()=>{if(!expOk())return;const rm=rawCountedMap();const out=[['الشخص','التصنيف','المجموعة','رقم الصنف','اسم الصنف','الوحدة','الكمية بالنظام','الكمية الفعلية','الفرق','ملاحظات','وقت الإدخال']];
-  CONFIG.persons.forEach((p,i)=>{const its=ALL[i+1].items||{};D.items.filter(x=>p.cats.includes(x[0])).forEach(x=>{const own=its[x[2]]||{},m=rm[x[2]],oc=own.q!==''&&own.q!=null,e=!oc&&m?(((ALL[m.n]||{}).items||{})[x[2]]||own):own,c=e.q!==''&&e.q!=null;out.push([!oc&&m?m.person:(p.name||('الشخص '+(i+1))),D.cats[x[0]],x[1],x[2],x[3],x[4],x[5],c?+e.q:'',c?(+e.q-x[5]):'',e.n||'',e.t?new Date(e.t).toLocaleString('en-GB'):''])})});
+ $('#expAll').onclick=()=>{if(!expOk())return;const out=[['الشخص','التصنيف','المجموعة','رقم الصنف','اسم الصنف','الوحدة','الكمية بالنظام','الكمية الفعلية','الفرق','ملاحظات','وقت الإدخال']];
+  const xm=rawCountedMap();CONFIG.persons.map((p,i)=>[p.name||('الشخص '+(i+1)),x=>personOfCat(x[0])===i]).concat([['غير موزّع',x=>personOfCat(x[0])<0]]).forEach(([nm,f])=>D.items.filter(f).forEach(x=>{const e=xm[x[2]];
+   out.push([e?e.person:nm,D.cats[x[0]],x[1],x[2],x[3],x[4],x[5],e?+e.q:'',e?(+e.q-x[5]):'',e?e.note:'',e&&e.t?new Date(e.t).toLocaleString('en-GB'):''])}));
   dlCsv(out,'جرد_'+(D.wh||'').replace(/\s+/g,'_')+'_'+new Date().toISOString().slice(0,10)+'.csv')};
 }
 
@@ -353,7 +355,14 @@ function buildXlsx(aoa,sheet,widths,boldRows){
   ['xl/worksheets/sheet1.xml',sh]])}
 function saveXlsx(aoa,name,sheet,widths,boldRows){const b=buildXlsx(aoa,sheet,widths,boldRows),a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1500);toast('تم التصدير')}
 async function ensureCounts(){if(!Object.keys(ALL).length){setSync('wait','جاري التحميل…');await loadAll();setSync('ok','محدّث ✓')}}
-function rawCountedMap(){const m={};CONFIG.persons.forEach((p,i)=>{const its=(ALL[i+1]||{}).items||{};for(const c in its){const e=its[c];if(e.q===''||e.q==null)continue;if(!m[c]||(e.t||'')>(m[c].t||''))m[c]={...e,n:i+1,person:p.name||('الشخص '+(i+1))}}});return m}
+// A count belongs to the item, not to the person: when an item or its category moves to someone else it stays counted
+// with the last quantity, until the person who has it now enters another quantity (theirs always wins).
+let OWN=null,OWN_D=null,OWN_C='';
+function ownerOf(){const k=JSON.stringify(CONFIG.persons.map(p=>p.cats));if(!OWN||OWN_D!==D||OWN_C!==k){const cat={};CONFIG.persons.forEach((p,i)=>p.cats.forEach(x=>{if(cat[x]==null)cat[x]=i+1}));OWN={};D.items.forEach(x=>OWN[x[2]]=cat[x[0]]||0);OWN_D=D;OWN_C=k}return OWN}
+const hasQ=e=>!!e&&e.q!==''&&e.q!=null;
+function rawCountedMap(){const m={},own=ownerOf();CONFIG.persons.forEach((p,i)=>{const its=(ALL[i+1]||{}).items||{};for(const c in its){const e=its[c];if(own[c]!==i+1&&hasQ(e)&&(!m[c]||(e.t||'')>(m[c].t||'')))m[c]={...e,note:e.n||'',n:i+1,person:p.name||('الشخص '+(i+1))}}});
+ for(const c in own){const n=own[c],e=n?((ALL[n]||{}).items||{})[c]:null;if(hasQ(e))m[c]={...e,note:e.n||'',n,person:CONFIG.persons[n-1].name||('الشخص '+n)};else if(e&&e.del)delete m[c]}
+ return m}
 function countedMap(){const m=rawCountedMap();const A=(APPR&&APPR.items)||{};for(const c in m){const a=A[c];if(a&&a.d==='ok'&&(a.t||'')>(m[c].t||'')){m[c]={...m[c],q0:m[c].q,q:String(a.q),fixed:true,fixT:a.t}}}return m}
 const today=()=>new Date().toISOString().slice(0,10);
 
@@ -514,7 +523,7 @@ async function rvSave(keep){
 }
 function rvList(){
  const me=reviewers()[RV-1],cm=rawCountedMap(),byCode={};D.items.forEach(x=>byCode[x[2]]=x);
- return Object.keys(cm).filter(c=>byCode[c]&&me.persons.includes(cm[c].n)).map(c=>{const it=byCode[c],e=cm[c],r=MYREV.items[c]||null;
+ return Object.keys(cm).filter(c=>byCode[c]&&(me.persons.includes(cm[c].n)||me.persons.includes(ownerOf()[c]))).map(c=>{const it=byCode[c],e=cm[c],r=MYREV.items[c]||null;
   const stale=r&&(e.t||'')>(r.t||'');return {code:c,cat:it[0],name:it[3],unit:it[4],q:+e.q,note:(((ALL[e.n]||{}).items||{})[c]||{}).n||'',t:e.t||'',pn:e.n,person:e.person,r,stale,k:norm(c+' '+it[3]),appr:(APPR.items||{})[c],_open:!!OPEN[c]}});
 }
 function rvRender(keepScroll){
@@ -808,7 +817,9 @@ function buildData(rows,whName,prev){
  const prevByKey={};if(prev)prev.items.forEach(x=>prevByKey[x[2]]=x);
  let catOf;if(!useGroup){const fw={};rows.forEach(r=>{const w=firstWord(r.name);fw[w]=(fw[w]||0)+1});catOf=r=>{const w=firstWord(r.name);return fw[w]>=3?w:'متفرقات'}}else catOf=r=>r.group||'بدون مجموعة';
  const seen={};const items=[];
- rows.forEach(r=>{let key=cnt[r.code]>1?(r.code+'·'+(r.unit||'')):r.code;if(seen[key]){let k=2;while(seen[key+'·'+k])k++;key=key+'·'+k}seen[key]=1;
+ rows.forEach(r=>{const ku=r.code+'·'+(r.unit||'');let key=cnt[r.code]>1?ku:r.code;
+  // keep the item's earlier key (and so its count) if its code started or stopped repeating
+  if(!prevByKey[key]){const pp=prevByKey[r.code];if(key===ku&&pp&&pp[4]===r.unit&&!seen[r.code])key=r.code;else if(key===r.code&&prevByKey[ku])key=ku}if(seen[key]){let k=2;while(seen[key+'·'+k])k++;key=key+'·'+k}seen[key]=1;
   const p=prevByKey[key];const c=p?p[0]:ci(catOf(r));const sub=useGroup?firstWord(r.name):(firstWord(r.name)+' '+(norm(r.name).split(/\s+/)[1]||'')).trim();
   items.push([c,p?p[1]:sub,key,r.name,r.unit,r.qty,r.cost,r.barcode,r.code])});
  items.sort((a,b)=>a[0]-b[0]||String(a[1]).localeCompare(String(b[1]),'ar')||String(a[3]).localeCompare(String(b[3]),'ar'));
@@ -839,7 +850,13 @@ function dlCsv(rows,name){const csv='\ufeff'+rows.map(r=>r.map(v=>{const num=typ
 // ---------- WORKER ----------
 let MINE=[],MYCATS=[],COUNTS={items:{}},CSHA=null,dirty=false,saving=false,saveT=null;
 const LKEY=()=>'qiwa_cache_w'+W+'_p'+P;
-const counted=it=>{const s=COUNTS.items[it.code];return !!s&&s.q!==''&&s.q!=null};
+// OTH: quantities entered by the people who had these items before (latest one per item)
+let OTH={};
+const eff=c=>{const s=COUNTS.items[c];return hasQ(s)?s:(s&&s.del)?null:(OTH[c]||null)};
+const counted=it=>!!eff(it.code);
+async function loadOthers(){const o={},mine=new Set(D.items.filter(x=>CONFIG.persons[P-1].cats.includes(x[0])).map(x=>String(x[2])));
+ try{await Promise.all(CONFIG.persons.map(async(p,i)=>{if(i+1===P)return;const its=((await ghGet(`counts/p${i+1}.json`)).data||{}).items||{};for(const c in its){const e=its[c];if(mine.has(c)&&hasQ(e)&&(!o[c]||(e.t||'')>(o[c].t||'')))o[c]={q:e.q,n:e.n||'',t:e.t,by:p.name||('الشخص '+(i+1))}}}));OTH=o}
+ catch(e){toast('تعذّر تحميل جرد الأشخاص السابقين — اضغط تحديث')}}
 async function workerInit(){
  const me=CONFIG.persons[P-1];if(!me){$('#sub').textContent='رابط غير صحيح';return}
  MYCATS=me.cats.slice().sort((a,b)=>a-b);
@@ -854,7 +871,7 @@ async function workerInit(){
 }
 function mergeInto(base,other){for(const c in other.items){const o=other.items[c],b=base.items[c];if(!b||(o.t||'')>(b.t||''))base.items[c]=o}return base}
 async function pull(){
- setSync('wait','جاري التحميل…');
+ setSync('wait','جاري التحميل…');await loadOthers();
  let local=null;try{local=JSON.parse(localStorage.getItem(LKEY())||'null')}catch(e){}
  try{const r=await ghGet(`counts/p${P}.json`);COUNTS=r.data||{items:{}};CSHA=r.sha;
   if(local&&local.pending){mergeInto(COUNTS,local);dirty=true;scheduleSave(300)}else setSync('ok','محفوظ في GitHub ✓')}
@@ -890,7 +907,7 @@ function render(){
  let list=MINE.filter(it=>terms.every(t=>it.k.includes(t)));
  if(f==='todo')list=list.filter(it=>!counted(it));
  if(f==='done')list=list.filter(counted);
- if(f==='diff')list=list.filter(it=>counted(it)&&Math.abs(+COUNTS.items[it.code].q-it.sys)>1e-9);
+ if(f==='diff')list=list.filter(it=>counted(it)&&Math.abs(+eff(it.code).q-it.sys)>1e-9);
  if(f==='neg')list=list.filter(it=>it.sys<0);
  const by={};MINE.forEach(it=>{(by[it.cat]=by[it.cat]||{t:0,d:0}).t++;if(counted(it))by[it.cat].d++});
  $('#nav').innerHTML=MYCATS.filter(c=>by[c]).map(c=>`<a data-c="${c}" class="${by[c].d===by[c].t?'done':''}"><span>${esc(D.cats[c])}</span><span class="c">${by[c].d}/${by[c].t}</span></a>`).join('');
@@ -903,26 +920,26 @@ function render(){
  list.forEach(it=>{
   if(it.cat!==pc){h+=`<div class="cat" id="cat${it.cat}">${esc(D.cats[it.cat])}</div>`;pc=it.cat;pg=null}
   if(it.grp!==pg){h+=`<div class="grp">${esc(it.grp)} <span>(${gc[it.cat+'|'+it.grp]})</span></div>`;pg=it.grp}
-  const s=COUNTS.items[it.code]||{},c=counted(it),d=c?(+s.q-it.sys):null;
+  const own=COUNTS.items[it.code]||{},s=eff(it.code)||own,c=counted(it),d=c?(+s.q-it.sys):null;
   h+=`<div class="item ${c?'counted':''}" data-code="${esc(it.code)}">
-   <div class="nm"><span class="code">${esc(it.code)}</span> — <span class="name">${esc(it.name)}</span> <span class="unit">(${esc(it.unit)})</span>${c&&s.t?`<span class="when">✓ ${new Date(s.t).toLocaleString('en-GB',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</span>`:''}</div>
+   <div class="nm"><span class="code">${esc(it.code)}</span> — <span class="name">${esc(it.name)}</span> <span class="unit">(${esc(it.unit)})</span>${c&&s.t?`<span class="when">✓ ${s.by?'جرده '+esc(s.by)+' ':''}${new Date(s.t).toLocaleString('en-GB',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</span>`:''}</div>
    <div class="sys ${it.sys<0?'neg':''}"><small>بالنظام</small>${fmt(it.sys)}</div>
    <div class="qc"><input class="q" type="text" inputmode="decimal" autocomplete="off" placeholder="الفعلي" value="${c?esc(s.q):''}"></div>
    <div class="diff ${d==null?'':Math.abs(d)<1e-9?'z':d>0?'p':'m'}">${d==null?'':(d>0?'+':'')+fmt(d)}</div>
-   <div class="note"><input class="n" placeholder="ملاحظة (تالف، مكان مختلف…)" value="${esc(s.n||'')}"></div></div>`});
+   <div class="note"><input class="n" placeholder="ملاحظة (تالف، مكان مختلف…)" value="${esc(own.n||s.n||'')}"></div></div>`});
  $('#main').innerHTML=h||'<div class="empty">لا توجد أصناف مطابقة</div>';
 }
-function updStats(shown){const done=MINE.filter(counted),dif=done.filter(it=>Math.abs(+COUNTS.items[it.code].q-it.sys)>1e-9);
+function updStats(shown){const done=MINE.filter(counted),dif=done.filter(it=>Math.abs(+eff(it.code).q-it.sys)>1e-9);
  $('#pbar').style.width=(MINE.length?done.length*100/MINE.length:0)+'%';
  $('#stat').innerHTML=`<span>تم جرد <b>${done.length}</b> من <b>${MINE.length}</b></span><span>فيها فرق: <b class="neg">${dif.length}</b></span>`+(shown!=null?`<span>المعروض: <b>${shown}</b></span>`:'');
  const by={};MINE.forEach(it=>{(by[it.cat]=by[it.cat]||{t:0,d:0}).t++;if(counted(it))by[it.cat].d++});
  document.querySelectorAll('#nav a').forEach(a=>{const b=by[a.dataset.c];a.querySelector('.c').textContent=b.d+'/'+b.t;a.classList.toggle('done',b.d===b.t)})}
 $('#main').addEventListener('input',e=>{const row=e.target.closest('.item');if(!row)return;const code=row.dataset.code,s=COUNTS.items[code]=COUNTS.items[code]||{};
  if(e.target.classList.contains('q')){const v=normNum(e.target.value);if(v!==e.target.value)e.target.value=v;
-  if(v!==''&&!/^-?\d+(\.\d+)?$/.test(v)){e.target.style.borderColor='#c00000';return}e.target.style.borderColor='';s.q=v;s.t=new Date().toISOString();const it=MINE.find(x=>String(x.code)===code),c=s.q!=='',d=c?(+s.q-it.sys):null;
+  if(v!==''&&!/^-?\d+(\.\d+)?$/.test(v)){e.target.style.borderColor='#c00000';return}e.target.style.borderColor='';s.q=v;s.t=new Date().toISOString();if(OTH[code]){if(v==='')s.del=1;else delete s.del;if(s.n==null)s.n=OTH[code].n;const w=row.querySelector('.when');if(w)w.remove()}const it=MINE.find(x=>String(x.code)===code),c=s.q!=='',d=c?(+s.q-it.sys):null;
   row.classList.toggle('counted',c);const de=row.querySelector('.diff');de.className='diff '+(d==null?'':Math.abs(d)<1e-9?'z':d>0?'p':'m');de.textContent=d==null?'':(d>0?'+':'')+fmt(d)}
- if(e.target.classList.contains('n')){s.n=e.target.value;s.t=s.t||new Date().toISOString()}
- if((s.q===''||s.q==null)&&!s.n){COUNTS.items[code]={q:'',n:'',t:new Date().toISOString()}}
+ if(e.target.classList.contains('n')){if(!hasQ(s)&&!s.del&&OTH[code]){s.q=OTH[code].q;s.t=OTH[code].t}s.n=e.target.value;s.t=s.t||new Date().toISOString()}
+ if((s.q===''||s.q==null)&&!s.n){COUNTS.items[code]={q:'',n:'',t:new Date().toISOString(),...(OTH[code]?{del:1}:{})}}
  dirty=true;cacheLocal();setSync('wait','محفوظ في الجهاز — يُرفع لـ GitHub خلال دقيقة أو دقيقتين');scheduleSave();clearTimeout(window._st);window._st=setTimeout(()=>updStats(),400)});
 $('#main').addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.classList.contains('q')){e.preventDefault();const all=[...document.querySelectorAll('input.q')],i=all.indexOf(e.target);if(all[i+1]){all[i+1].focus();all[i+1].select()}}});
 let tq;$('#q').addEventListener('input',()=>{clearTimeout(tq);tq=setTimeout(()=>{render();scrollTo(0,0)},200)});
