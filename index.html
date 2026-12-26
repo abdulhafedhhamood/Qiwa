@@ -3,6 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://api.github.com; worker-src 'self'; img-src 'self' data:; font-src data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex,nofollow">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <title>جرد المخزون — قوى الرواد</title>
@@ -129,7 +131,7 @@ function setSync(cls,t){const e=$('#sync');e.className='sync '+cls;e.textContent
 // ---------- params / token ----------
 const H=new URLSearchParams(location.hash.slice(1));
 let K=H.get('k')||'';
-try{if(K)localStorage.setItem('qiwa_k',K);else K=localStorage.getItem('qiwa_k')||''}catch(e){}
+try{if(K){if(!H.get('p')&&!H.get('r'))localStorage.setItem('qiwa_k',K)}else K=localStorage.getItem('qiwa_k')||''}catch(e){}
 const P=H.get('p')?+H.get('p'):null;            // worker number 1..5
 let W=H.get('w')||'';let SETTINGS=null,SETTINGS_SHA=null;
 const RV=H.get('r')?+H.get('r'):null;             // reviewer number 1..3
@@ -174,7 +176,8 @@ function reviewers(){CONFIG.reviewers=CONFIG.reviewers||[];while(CONFIG.reviewer
 async function boot(){
  if(!K){showSetup();return}
  setSync('wait','جاري الاتصال…');
- try{const st=await ghGet('/settings.json');SETTINGS=st.data||{warehouses:[],mappings:{}};SETTINGS_SHA=st.sha;SETTINGS.warehouses=SETTINGS.warehouses||[];SETTINGS.mappings=SETTINGS.mappings||{};
+ try{const st=await ghGet('/settings.json');if(!st.sha){const rr=await fetch('https://api.github.com/repos/'+REPO,{headers:{Authorization:'Bearer '+K},cache:'no-store'});if(rr.status===404){const e=new Error('404');e.auth=true;throw e}if(!rr.ok)throw await apiErr(rr,'GET')}
+  SETTINGS=st.data||{warehouses:[],mappings:{}};SETTINGS_SHA=st.sha;SETTINGS.warehouses=SETTINGS.warehouses||[];SETTINGS.mappings=SETTINGS.mappings||{};
   if(!W&&SETTINGS.warehouses.length)W=SETTINGS.warehouses[0].id;
   D=null;if(W){const d=await ghGet('data.json');D=d.data}
   if(!D){setSync('ok','متصل ✓');if(ADMIN){adminInit();return}$('#sub').textContent='لم يُرفع تقرير المخزون لهذا المستودع بعد — كلّم المدير';return}
@@ -213,7 +216,10 @@ function adminInit(){
 }
 let LAST_LOAD=0;
 let APPR={items:{}},APPR_SHA=null,REVS={};
-async function loadAll(){LAST_LOAD=Date.now();ALL={};await Promise.all(CONFIG.persons.map((_,i)=>i+1).map(async n=>{try{ALL[n]=(await ghGet(`counts/p${n}.json`)).data||{items:{}}}catch(e){ALL[n]={items:{},err:1}}}).concat([(async()=>{try{const r=await ghGet('reviews/approvals.json');APPR=r.data||{items:{}};APPR.items=APPR.items||{};APPR_SHA=r.sha}catch(e){}})()]))}
+let LOAD_ERR=false;
+function warnLoad(){if(LOAD_ERR)$('#adminView').insertAdjacentHTML('afterbegin','<div class="card" style="border-color:#c00000"><b class="neg">⚠ تعذّر تحميل جرد بعض الأشخاص، فالأرقام هنا ناقصة. اضغط تحديث قبل التصدير.</b></div>')}
+const expOk=()=>{if(LOAD_ERR)toast('الجرد ناقص بسبب الاتصال — اضغط تحديث ثم صدّر');return !LOAD_ERR};
+async function loadAll(){LAST_LOAD=Date.now();ALL={};LOAD_ERR=false;await Promise.all(CONFIG.persons.map((_,i)=>i+1).map(async n=>{try{ALL[n]=(await ghGet(`counts/p${n}.json`)).data||{items:{}}}catch(e){ALL[n]={items:{},err:1};LOAD_ERR=true}}).concat([(async()=>{try{const r=await ghGet('reviews/approvals.json');APPR=r.data||{items:{}};APPR.items=APPR.items||{};APPR_SHA=r.sha}catch(e){LOAD_ERR=true}})()]))}
 async function loadReviews(){REVS={};await Promise.all([1,2,3].map(async n=>{try{REVS[n]=(await ghGet(`reviews/r${n}.json`)).data||{items:{}}}catch(e){REVS[n]={items:{},err:1}}}))}
 function renderAdmin(){if(ATAB==='upload')return renderUpload();if(!D){$('#adminView').innerHTML='<div class="card"><h2>ما فيه بيانات بعد</h2><p>ارفع تقرير المخزون من تبويب «📄 رفع التقرير» أولاً.</p></div>';return}if(ATAB==='assign')renderAssign();else if(ATAB==='points')renderPoints();else if(ATAB==='costs')renderCosts();else if(ATAB==='approve')renderApprove();else renderTrack()}
 function renderAssign(){
@@ -246,7 +252,9 @@ function renderAssign(){
  document.querySelectorAll('.pname').forEach(e=>e.onchange=()=>{const i=+e.dataset.i;document.querySelectorAll(`.assign option[value="${i}"]`).forEach(o=>o.textContent=(i+1)+'. '+(CONFIG.persons[i].name||'الشخص '+(i+1)))});
  document.querySelectorAll('.assign').forEach(e=>e.onchange=()=>{const ci=+e.dataset.c,to=+e.value;CONFIG.persons.forEach(p=>p.cats=p.cats.filter(x=>x!==ci));if(to>=0)CONFIG.persons[to].cats.push(ci);cfgDirty=true;renderAssign()});
  $('#saveCfg').onclick=saveConfig;
- $('#pcountGo').onclick=()=>{let n=Math.max(1,Math.min(10,+$('#pcount').value||1));while(CONFIG.persons.length<n)CONFIG.persons.push({name:'',cats:[]});if(CONFIG.persons.length>n)CONFIG.persons=CONFIG.persons.slice(0,n);reviewers().forEach(r=>r.persons=r.persons.filter(x=>x<=n));cfgDirty=true;renderAssign();toast('اضغط «حفظ التوزيع» لحفظ التغيير')};
+ $('#pcountGo').onclick=async()=>{let n=Math.max(1,Math.min(10,Math.floor(+$('#pcount').value)||1));
+  for(let i=n+1;i<=CONFIG.persons.length;i++){let has;try{const c=await ghGet(`counts/p${i}.json`);has=c.data&&Object.values(c.data.items||{}).some(e=>e.q!==''&&e.q!=null)}catch(e){toast('تعذّر التحقق من الجرد — حاول مرة ثانية');return}if(has){alert('الشخص '+i+' عنده جرد محفوظ. لو نقصت العدد بيختفي جرده من التقارير، فخلّ العدد كما هو وانقل تصنيفاته لغيره.');return}}
+  while(CONFIG.persons.length<n)CONFIG.persons.push({name:'',cats:[]});if(CONFIG.persons.length>n)CONFIG.persons=CONFIG.persons.slice(0,n);reviewers().forEach(r=>r.persons=r.persons.filter(x=>x<=n));cfgDirty=true;renderAssign();toast('اضغط «حفظ التوزيع» لحفظ التغيير')};
  $('#pauto').onclick=()=>{const names=CONFIG.persons.map(p=>p.name);CONFIG.persons=splitCats(CONFIG.persons.length);CONFIG.persons.forEach((p,i)=>p.name=names[i]||'');cfgDirty=true;renderAssign();toast('تم التوزيع — اضغط «حفظ التوزيع»')};
  document.querySelectorAll('[data-cp]').forEach(b=>b.onclick=async()=>{if(cfgDirty||!CONFIG_SHA)await saveConfig();try{await navigator.clipboard.writeText(link(+b.dataset.cp));toast('تم نسخ الرابط')}catch(e){prompt('انسخ الرابط:',link(+b.dataset.cp))}});
  document.querySelectorAll('[data-wa]').forEach(b=>b.onclick=async()=>{const w=window.open('about:blank','_blank');if(cfgDirty||!CONFIG_SHA)await saveConfig();const n=+b.dataset.wa,p=CONFIG.persons[n-1];
@@ -297,11 +305,11 @@ async function renderTrack(cached){
    if(TF.d==='match'&&df)return false; if(TF.d==='note'&&!(r.e.n||'').trim())return false;
    if(terms.length){const k=norm(r.it[2]+' '+r.it[3]+' '+(r.e.n||''));if(!terms.every(t=>k.includes(t)))return false}
    return true});
-  if(TF.sort){const k=TF.sort,dir=TF.dir;l.sort((a,b)=>{const x=val(a,k),y=val(b,k);const c=(typeof x==='number'&&typeof y==='number')?x-y:String(x).localeCompare(String(y),'ar');return c*dir||a.it[2]-b.it[2]})}
-  else l.sort((a,b)=>a.it[0]-b.it[0]||String(a.it[1]).localeCompare(b.it[1])||a.it[2]-b.it[2]);
+  if(TF.sort){const k=TF.sort,dir=TF.dir;l.sort((a,b)=>{const x=val(a,k),y=val(b,k);const c=(typeof x==='number'&&typeof y==='number')?x-y:String(x).localeCompare(String(y),'ar');return c*dir||String(a.it[2]).localeCompare(String(b.it[2]),undefined,{numeric:true})})}
+  else l.sort((a,b)=>a.it[0]-b.it[0]||String(a.it[1]).localeCompare(b.it[1])||String(a.it[2]).localeCompare(String(b.it[2]),undefined,{numeric:true}));
   $('#tcount').textContent=l.length===rows.length?rows.length:(l.length+' من '+rows.length);
   $('#tbl').innerHTML='<tr>'+COLS.map(([k,t])=>`<th data-k="${k}" style="cursor:pointer;white-space:nowrap" title="اضغط للترتيب">${t} ${TF.sort===k?(TF.dir>0?'▲':'▼'):'<span style="opacity:.4">⇅</span>'}</th>`).join('')+'</tr>'+
-   (l.length?l.map(r=>`<tr><td><span class="pill" style="background:${COLORS[r.n-1]}">${r.n}</span> ${esc(r.person)}</td><td style="font-size:12px">${esc(D.cats[r.it[0]])}</td><td class="c">${r.it[2]}</td><td>${esc(r.it[3])}</td><td class="c ${r.it[5]<0?'neg':''}">${fmt(r.it[5])}</td><td class="c"><b>${fmt(+r.e.q)}</b></td><td class="c" style="color:${r.d>0?'#127a3a':r.d<0?'#c00000':'#888'};font-weight:bold">${r.d>0?'+':''}${fmt(r.d)}</td><td class="c" style="font-size:12px;white-space:nowrap">${r.e.t?new Date(r.e.t).toLocaleString('en-GB',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):''}</td><td style="font-size:12px">${esc(r.e.n||'')}</td></tr>`).join(''):`<tr><td colspan="${COLS.length}" class="c" style="padding:20px;color:#666">لا توجد أصناف مطابقة</td></tr>`);
+   (l.length?l.map(r=>`<tr><td><span class="pill" style="background:${COLORS[r.n-1]}">${r.n}</span> ${esc(r.person)}</td><td style="font-size:12px">${esc(D.cats[r.it[0]])}</td><td class="c">${esc(r.it[2])}</td><td>${esc(r.it[3])}</td><td class="c ${r.it[5]<0?'neg':''}">${fmt(r.it[5])}</td><td class="c"><b>${fmt(+r.e.q)}</b></td><td class="c" style="color:${r.d>0?'#127a3a':r.d<0?'#c00000':'#888'};font-weight:bold">${r.d>0?'+':''}${fmt(r.d)}</td><td class="c" style="font-size:12px;white-space:nowrap">${r.e.t?new Date(r.e.t).toLocaleString('en-GB',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):''}</td><td style="font-size:12px">${esc(r.e.n||'')}</td></tr>`).join(''):`<tr><td colspan="${COLS.length}" class="c" style="padding:20px;color:#666">لا توجد أصناف مطابقة</td></tr>`);
   document.querySelectorAll('#tbl th[data-k]').forEach(th=>th.onclick=()=>{const k=th.dataset.k;if(TF.sort===k){if(TF.dir===1)TF.dir=-1;else{TF.sort='';TF.dir=1}}else{TF.sort=k;TF.dir=1}draw()});
  };
  let tqT;$('#tq').oninput=()=>{clearTimeout(tqT);tqT=setTimeout(()=>{TF.q=$('#tq').value;draw()},200)};
@@ -309,15 +317,14 @@ async function renderTrack(cached){
  $('#tc').onchange=()=>{TF.c=$('#tc').value;draw()};
  $('#td').onchange=()=>{TF.d=$('#td').value;draw()};
  $('#tclear').onclick=()=>{TF.q='';TF.p='';TF.c='';TF.d='';TF.sort='';TF.dir=1;renderTrackFromCache()};
- draw();$('#reload').onclick=renderTrack;
- $('#expAll').onclick=()=>{const out=[['الشخص','التصنيف','المجموعة','رقم الصنف','اسم الصنف','الوحدة','الكمية بالنظام','الكمية الفعلية','الفرق','ملاحظات','وقت الإدخال']];
-  CONFIG.persons.forEach((p,i)=>{const its=ALL[i+1].items||{};D.items.filter(x=>p.cats.includes(x[0])).forEach(x=>{const e=its[x[2]]||{},c=e.q!==''&&e.q!=null;out.push([p.name||('الشخص '+(i+1)),D.cats[x[0]],x[1],x[2],x[3],x[4],x[5],c?+e.q:'',c?(+e.q-x[5]):'',e.n||'',e.t?new Date(e.t).toLocaleString('en-GB'):''])})});
-  dlCsv(out,'جرد_المخزن_الرئيسي_'+new Date().toISOString().slice(0,10)+'.csv')};
+ warnLoad();draw();$('#reload').onclick=renderTrack;
+ $('#expAll').onclick=()=>{if(!expOk())return;const rm=rawCountedMap();const out=[['الشخص','التصنيف','المجموعة','رقم الصنف','اسم الصنف','الوحدة','الكمية بالنظام','الكمية الفعلية','الفرق','ملاحظات','وقت الإدخال']];
+  CONFIG.persons.forEach((p,i)=>{const its=ALL[i+1].items||{};D.items.filter(x=>p.cats.includes(x[0])).forEach(x=>{const own=its[x[2]]||{},m=rm[x[2]],oc=own.q!==''&&own.q!=null,e=!oc&&m?(((ALL[m.n]||{}).items||{})[x[2]]||own):own,c=e.q!==''&&e.q!=null;out.push([!oc&&m?m.person:(p.name||('الشخص '+(i+1))),D.cats[x[0]],x[1],x[2],x[3],x[4],x[5],c?+e.q:'',c?(+e.q-x[5]):'',e.n||'',e.t?new Date(e.t).toLocaleString('en-GB'):''])})});
+  dlCsv(out,'جرد_'+(D.wh||'').replace(/\s+/g,'_')+'_'+new Date().toISOString().slice(0,10)+'.csv')};
 }
 
 // ================= shared helpers for points / costs =================
 let NP=null, COSTS=null, COSTS_SHA=null;
-function loadXLSX(){return window.XLSX?Promise.resolve():new Promise((ok,no)=>{const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js';s.onload=ok;s.onerror=()=>no(new Error('تعذّر تحميل مكتبة Excel'));document.head.appendChild(s)})}
 // minimal .xlsx writer (no external library): stored ZIP + inline strings, RTL sheet
 const CRC_T=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
 function crc32(b){let c=0xFFFFFFFF;for(let i=0;i<b.length;i++)c=CRC_T[(c^b[i])&255]^(c>>>8);return (c^0xFFFFFFFF)>>>0}
@@ -366,7 +373,7 @@ async function renderPoints(){
  <select id="nps" class="inp"><option value="counted">المجرود فقط</option><option value="all">كل الأصناف</option><option value="todo">لم يُجرد</option><option value="diff">فيها فرق</option></select>
  <select id="npp" class="inp"><option value="">كل الأشخاص</option>${CONFIG.persons.map((p,i)=>`<option value="${i+1}">${i+1}. ${esc(p.name||'الشخص '+(i+1))}</option>`).join('')}</select></div>
  <div style="overflow:auto;max-height:62vh"><table id="nptbl"></table></div></div>`;
- $('#nps').value=PF.show;$('#npp').value=PF.p;
+ warnLoad();$('#nps').value=PF.show;$('#npp').value=PF.p;
  const draw=()=>{const terms=norm(PF.q.trim()).split(/\s+/).filter(Boolean);
   const l=all.filter(r=>{if(PF.show==='counted'&&!r.c)return false;if(PF.show==='todo'&&r.c)return false;if(PF.show==='diff'&&!(r.c&&Math.abs(+r.c.q-r.x[5])>1e-9))return false;if(PF.p&&!(r.c&&r.c.n==PF.p))return false;if(terms.length){const k=norm(r.x[2]+' '+r.x[3]);if(!terms.every(t=>k.includes(t)))return false}return true});
   const lim=l.slice(0,1500);
@@ -375,23 +382,13 @@ async function renderPoints(){
    (l.length>lim.length?`<tr><td colspan="7" class="c" style="color:#666">يعرض أول 1500 من ${l.length}</td></tr>`:'')+(l.length?'':'<tr><td colspan="7" class="c" style="padding:18px;color:#666">لا توجد أصناف مطابقة</td></tr>')};
  draw();let t;$('#npq').oninput=()=>{clearTimeout(t);t=setTimeout(()=>{PF.q=$('#npq').value;draw()},200)};
  $('#nps').onchange=()=>{PF.show=$('#nps').value;draw()};$('#npp').onchange=()=>{PF.p=$('#npp').value;draw()};$('#npRe').onclick=()=>{ALL={};renderPoints()};
- const exp=only=>{const out=[['رقم الصنف','اسم الصنف','الوحدة','المستودع','كمية الجرد','الكمية المتوفرة بالنظام','الفرق','الباركود','المجموعة']];
+ const exp=only=>{if(!expOk())return;const out=[['رقم الصنف','اسم الصنف','الوحدة','المستودع','كمية الجرد','الكمية المتوفرة بالنظام','الفرق','الباركود','المجموعة']];
   all.forEach(r=>{if(only&&!r.c)return;const q=r.c?+r.c.q:'';out.push([isNaN(+r.x[8])||r.x[8]===''?(r.x[8]||r.x[2]):+r.x[8],r.x[3],r.x[4],D.wh||'',q,r.x[5],r.c?+(q-r.x[5]).toFixed(4):'',r.x[7]||'',D.cats[r.x[0]]])});
   saveXlsx(out,`نقطة_الجرد_${(D.wh||'').replace(/\s+/g,'_')}_${only?'المجرود':'كامل'}_${today()}.xlsx`,'Sheet',[12,42,10,16,12,18,10,16,20])};
  $('#npExpC').onclick=()=>exp(true);$('#npExpA').onclick=()=>exp(false);
 }
 
 // ================= التكاليف والفروقات =================
-function parseStockReport(aoa){
- const WH=['المخزن الرئيسي','مستودع الخالدية'],out={};let n=0;
- aoa.forEach(row=>{const wi=row.findIndex(v=>typeof v==='string'&&WH.includes(v.trim()));if(wi<0)return;
-  const nums=[];for(let i=0;i<wi;i++)if(typeof row[i]==='number')nums.push(row[i]);
-  const after=row.slice(wi+1);const code=[...after].reverse().find(v=>typeof v==='number');if(!Number.isInteger(code)||nums.length<5)return;
-  const strs=after.filter(v=>typeof v==='string'&&v.trim());
-  const wh=row[wi].trim();if(wh!=='المخزن الرئيسي')return;
-  out[code]={c:nums[nums.length-2],p:nums[nums.length-1],s:nums[nums.length-3],u:strs[0]||''};n++});
- return {items:out,n};
-}
 function buildCosts(){const it={};let any=false;D.items.forEach(x=>{if(x[6]!=null&&x[6]!==''){it[x[2]]={c:+x[6]};any=true}});COSTS=any?{uploaded:D.uploaded,file:D.file,items:it}:false}
 async function loadCosts(){if(D)buildCosts()}
 const CF={view:'review',q:'',sort:'abs',dir:-1,tm:''};
@@ -402,7 +399,6 @@ async function renderCosts(silent){
  await ensureCounts();if(COSTS===null)await loadCosts();
  if(ATAB!=='costs')return;
  AUTO_NEXT=Date.now()+AUTO_MS;
- const upl0=`<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><label class="btn o" style="cursor:pointer">📄 رفع تقرير المخزون (xls) لتحديث التكاليف<input type="file" id="cUp" accept=".xls,.xlsx" style="display:none"></label><span style="font-size:12px;color:#555">نفس تقرير «بيانات الأصناف» اللي تصدّره من DigitalPro. التكاليف تُحفظ في مستودع البيانات الخاص فقط.</span></div>`;
  if(!COSTS){$('#adminView').innerHTML=`<div class="card"><h2>التكاليف والفروقات</h2><p>التقرير المرفوع ما فيه عمود تكلفة. ارفع تقرير مخزون فيه «التكلفة» أو «متوسط التكلفة» من تبويب «📄 رفع التقرير»، وتنحسب كل الأرقام.</p></div>`;return}
  const site={};D.items.forEach(x=>site[x[2]]=x);const cm=countedMap();
  const R=[];for(const c in cm){const it=site[c];if(!it)continue;const e=cm[c],q=+e.q,s0=it[5],d=q-s0,k=COSTS.items[c],cost=k?k.c:null;
@@ -444,7 +440,7 @@ async function renderCosts(silent){
   <span id="ccount" style="align-self:center;font-size:12px;color:#555"></span>
   <button class="btn g" id="cExp">⬇ تصدير التكاليف والفروقات (Excel)</button></div>
  <div style="overflow:auto;max-height:65vh"><table id="ctbl"></table></div></div>`;
- $('#adminView').innerHTML=h;$('#cv').value=CF.view;$('#ctm').value=CF.tm;bindUpload();
+ $('#adminView').innerHTML=h;warnLoad();$('#cv').value=CF.view;$('#ctm').value=CF.tm;
  $('#cNow').onclick=()=>autoRefresh(true);updAuto();
  if(silent){window.scrollTo(0,keep.y);if(keep.f){const e=document.getElementById(keep.f);if(e){e.focus();try{if(keep.ss!=null)e.setSelectionRange(keep.ss,keep.ss)}catch(_){}}}}
  const COLS=[['code','رقم'],['name','الصنف'],['person','الشخص'],['t','وقت الجرد'],['s','بالنظام'],['q','الفعلي'],['d','فرق الكمية'],['cost','التكلفة'],['sv','قيمة النظام'],['qv','قيمة الجرد'],['dv','قيمة الفرق'],['abs','الأهمية'],['flags','ملاحظات المراجعة']];
@@ -457,34 +453,26 @@ async function renderCosts(silent){
   $('#ccount').innerHTML=`${l.length} صنف — عجز <b style="color:#c00000">${money(ls)}</b> · فائض <b style="color:#127a3a">${money(lp)}</b> · الصافي <b style="color:${lp-ls<0?'#c00000':'#127a3a'}">${lp-ls<0?'عجز ':'فائض '}${money(Math.abs(lp-ls))}</b>`;
   l=l.slice().sort((a,b)=>{const x=v(a,CF.sort),y=v(b,CF.sort);return ((typeof x==='number'&&typeof y==='number')?x-y:String(x).localeCompare(String(y),'ar'))*CF.dir});
   $('#ctbl').innerHTML='<tr>'+COLS.map(([k,t])=>`<th data-k="${k}" style="cursor:pointer;white-space:nowrap">${t} ${CF.sort===k?(CF.dir>0?'▲':'▼'):'<span style="opacity:.4">⇅</span>'}</th>`).join('')+'</tr>'+
-   l.map(r=>`<tr><td class="c">${r.code}</td><td>${esc(r.name)} <small style="color:#777">(${esc(r.unit)})</small></td><td style="font-size:12px"><span class="pill" style="background:${COLORS[r.pn-1]}">${r.pn}</span> ${esc(r.person)}</td><td class="c" style="font-size:12px;white-space:nowrap">${r.t?new Date(r.t).toLocaleString('en-GB',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):''}</td><td class="c ${r.s<0?'neg':''}">${fmt(r.s)}</td><td class="c"><b>${fmt(r.q)}</b></td><td class="c" style="font-weight:bold;color:${r.d>0?'#127a3a':r.d<0?'#c00000':'#888'}">${r.d>0?'+':''}${fmt(r.d)}</td><td class="c">${r.cost==null?'—':money(r.cost)}</td><td class="c">${money(r.sv)}</td><td class="c">${money(r.qv)}</td><td class="c" style="font-weight:bold;color:${(r.dv||0)>0?'#127a3a':(r.dv||0)<0?'#c00000':'#888'}">${r.dv==null?'—':((r.dv>0?'+':'')+money(r.dv))}</td><td class="c">${money(Math.abs(r.dv||0))}</td><td>${r.flags.map(f=>`<span class="flag ${f[1]}">${f[0]}</span>`).join('')}${r.note?`<div style="font-size:11px;color:#555">📝 ${esc(r.note)}</div>`:''}${r.fixed?`<div style="font-size:11px;color:#127a3a">✔ مصحّح بالمراجعة (كان ${fmt(+r.q0)})</div>`:''}</td></tr>`).join('')+(l.length?'':'<tr><td colspan="13" class="c" style="padding:18px;color:#666">لا توجد أصناف</td></tr>');
+   l.map(r=>`<tr><td class="c">${esc(r.code)}</td><td>${esc(r.name)} <small style="color:#777">(${esc(r.unit)})</small></td><td style="font-size:12px"><span class="pill" style="background:${COLORS[r.pn-1]}">${r.pn}</span> ${esc(r.person)}</td><td class="c" style="font-size:12px;white-space:nowrap">${r.t?new Date(r.t).toLocaleString('en-GB',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):''}</td><td class="c ${r.s<0?'neg':''}">${fmt(r.s)}</td><td class="c"><b>${fmt(r.q)}</b></td><td class="c" style="font-weight:bold;color:${r.d>0?'#127a3a':r.d<0?'#c00000':'#888'}">${r.d>0?'+':''}${fmt(r.d)}</td><td class="c">${r.cost==null?'—':money(r.cost)}</td><td class="c">${money(r.sv)}</td><td class="c">${money(r.qv)}</td><td class="c" style="font-weight:bold;color:${(r.dv||0)>0?'#127a3a':(r.dv||0)<0?'#c00000':'#888'}">${r.dv==null?'—':((r.dv>0?'+':'')+money(r.dv))}</td><td class="c">${money(Math.abs(r.dv||0))}</td><td>${r.flags.map(f=>`<span class="flag ${f[1]}">${f[0]}</span>`).join('')}${r.note?`<div style="font-size:11px;color:#555">📝 ${esc(r.note)}</div>`:''}${r.fixed?`<div style="font-size:11px;color:#127a3a">✔ مصحّح بالمراجعة (كان ${fmt(+r.q0)})</div>`:''}</td></tr>`).join('')+(l.length?'':'<tr><td colspan="13" class="c" style="padding:18px;color:#666">لا توجد أصناف</td></tr>');
   document.querySelectorAll('#ctbl th[data-k]').forEach(th=>th.onclick=()=>{const k=th.dataset.k;if(CF.sort===k)CF.dir=-CF.dir;else{CF.sort=k;CF.dir=['name','person'].includes(k)?1:-1}draw()})};
  draw();$('#cv').onchange=()=>{CF.view=$('#cv').value;draw()};$('#ctm').onchange=()=>{CF.tm=$('#ctm').value;if(CF.tm){CF.sort='t';CF.dir=-1;if(CF.view==='review'){CF.view='all';$('#cv').value='all'}}draw()};let t;$('#cq').oninput=()=>{clearTimeout(t);t=setTimeout(()=>{CF.q=$('#cq').value;draw()},200)};
- $('#cExp').onclick=()=>{const out=[['ملخص التكاليف والفروقات — المخزن الرئيسي — '+today()],[],['قيمة الرصيد بالنظام (للمجرود)',+R.reduce((x,r)=>x+r.sv,0).toFixed(2)],['قيمة الجرد الفعلي',+R.reduce((x,r)=>x+r.qv,0).toFixed(2)],['إجمالي العجز',-(+shortV.toFixed(2)),short.length+' صنف'],['إجمالي الفائض',+surV.toFixed(2),sur.length+' صنف'],['الصافي',+net.toFixed(2),net<0?'صافي عجز':'صافي فائض'],[],
+ $('#cExp').onclick=()=>{if(!expOk())return;const out=[['ملخص التكاليف والفروقات — '+(D.wh||'')+' — '+today()],[],['قيمة الرصيد بالنظام (للمجرود)',+R.reduce((x,r)=>x+r.sv,0).toFixed(2)],['قيمة الجرد الفعلي',+R.reduce((x,r)=>x+r.qv,0).toFixed(2)],['إجمالي العجز',-(+shortV.toFixed(2)),short.length+' صنف'],['إجمالي الفائض',+surV.toFixed(2),sur.length+' صنف'],['الصافي',+net.toFixed(2),net<0?'صافي عجز':'صافي فائض'],[],
   ['رقم الصنف','اسم الصنف','الوحدة','التصنيف','الشخص','الكمية بالنظام','الكمية الفعلية','فرق الكمية','متوسط التكلفة','قيمة النظام','قيمة الجرد','قيمة الفرق','الحالة','ملاحظات المراجعة','ملاحظة الجرد']];
   R.slice().sort((a,b)=>Math.abs(b.dv||0)-Math.abs(a.dv||0)).forEach(r=>out.push([r.code,r.name,r.unit,r.cat,r.person,r.s,r.q,r.d,r.cost??'',+r.sv.toFixed(2),+r.qv.toFixed(2),r.dv==null?'':+r.dv.toFixed(2),r.dv<0?'عجز':r.dv>0?'فائض':'مطابق',r.flags.map(f=>f[0]).join('، '),r.note]));
-  saveXlsx(out,'التكاليف_والفروقات_المخزن_الرئيسي_'+today()+'.xlsx','التكاليف والفروقات',[10,40,10,22,14,12,12,11,12,13,13,13,9,34,24],[0,8])};
+  saveXlsx(out,'التكاليف_والفروقات_'+(D.wh||'').replace(/\s+/g,'_')+'_'+today()+'.xlsx','التكاليف والفروقات',[10,40,10,22,14,12,12,11,12,13,13,13,9,34,24],[0,8])};
 }
 const AUTO_MS=60000;let AUTO_NEXT=0,AUTO_BUSY=false,AUTO_N=0;
 function updAuto(){const e=$('#cAuto');if(!e)return;const sec=Math.max(0,Math.ceil((AUTO_NEXT-Date.now())/1000));
  e.textContent=AUTO_BUSY?'⏳ جاري التحديث…':`🔄 تحديث تلقائي كل دقيقة — آخر تحديث ${new Date(LAST_LOAD).toLocaleTimeString('en-GB')} — التالي بعد ${sec} ث`}
 async function autoRefresh(force){
- if(AUTO_BUSY||ATAB!=='costs'||!K)return;if(!force&&(document.hidden||Date.now()<AUTO_NEXT))return;
+ if(AUTO_BUSY||ATAB!=='costs'||!K||!D)return;if(!force&&(document.hidden||Date.now()<AUTO_NEXT))return;
  const a=document.activeElement;if(!force&&a&&a.tagName==='SELECT')return;
  AUTO_BUSY=true;updAuto();
  try{await loadAll();if(force||++AUTO_N%5===0)await loadCosts();if(ATAB==='costs')await renderCosts(true);setSync('ok','محدّث ✓')}
  catch(e){setSync('err','تعذّر التحديث');AUTO_NEXT=Date.now()+AUTO_MS}
  finally{AUTO_BUSY=false;updAuto()}}
-setInterval(()=>{if(ATAB!=='costs')return;updAuto();autoRefresh(false)},1000);
+setInterval(()=>{if(ATAB!=='costs'||!D)return;updAuto();autoRefresh(false)},1000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&ATAB==='costs'&&Date.now()-LAST_LOAD>AUTO_MS)autoRefresh(true)});
-function bindUpload(){const i=$('#cUp');if(!i)return;i.onchange=async()=>{const f=i.files[0];if(!f)return;setSync('wait','جاري قراءة التقرير…');
- try{await loadXLSX();const wb=XLSX.read(await f.arrayBuffer(),{type:'array'});const ws=wb.Sheets[wb.SheetNames[0]];const aoa=XLSX.utils.sheet_to_json(ws,{header:1,defval:'',raw:true});
-  const {items,n}=parseStockReport(aoa);if(n<50)throw new Error('ما لقيت أصناف المخزن الرئيسي في الملف — تأكد إنه تقرير بيانات الأصناف');
-  const data={uploaded:new Date().toISOString(),file:f.name,items};
-  try{COSTS_SHA=await ghPut('costs.json',data,COSTS_SHA,'تحديث التكاليف')}catch(e){if(e.conflict){const r=await ghGet('costs.json');COSTS_SHA=await ghPut('costs.json',data,r.sha,'تحديث التكاليف')}else throw e}
-  COSTS=data;setSync('ok','محفوظ ✓');toast('تم تحديث التكاليف ('+n+' صنف)');renderCosts()}
- catch(e){setSync('err','لم يُحفظ');toast('تعذّر: '+e.message)}}}
-
 
 // ================= REVIEWER PAGE =================
 let MYREV={items:{}},MYREV_SHA=null,rvDirty=false,rvSaving=false,rvT=null;
@@ -517,12 +505,12 @@ async function rvSave(keep){
  rvSaving=true;setSync('wait','جاري الحفظ…');const me=reviewers()[RV-1];
  const payload=()=>({reviewer:RV,name:me.name||'',items:MYREV.items,updated:new Date().toISOString()});
  const msg='مراجعة '+(me.name||'المراجع '+RV);
- try{MYREV_SHA=await ghPut(`reviews/r${RV}.json`,payload(),MYREV_SHA,msg,keep);rvDirty=false;setSync('ok','محفوظ ✓')}
- catch(e){
-  if(e.conflict){try{const r=await ghGet(`reviews/r${RV}.json`);if(r.data)for(const[c,o]of Object.entries(r.data.items||{})){const m=MYREV.items[c];if(!m||(o.t||'')>(m.t||''))MYREV.items[c]=o}MYREV_SHA=r.sha;MYREV_SHA=await ghPut(`reviews/r${RV}.json`,payload(),MYREV_SHA,msg,keep);rvDirty=false;setSync('ok','محفوظ ✓')}catch(e2){setSync('err','لم يُحفظ — يعاد المحاولة');if(!keep)rvSchedule(30000)}}
+ try{rvDirty=false;MYREV_SHA=await ghPut(`reviews/r${RV}.json`,payload(),MYREV_SHA,msg,keep);setSync('ok','محفوظ ✓')}
+ catch(e){rvDirty=true;
+  if(e.conflict){try{const r=await ghGet(`reviews/r${RV}.json`);if(r.data)for(const[c,o]of Object.entries(r.data.items||{})){const m=MYREV.items[c];if(!m||(o.t||'')>(m.t||''))MYREV.items[c]=o}MYREV_SHA=r.sha;rvDirty=false;MYREV_SHA=await ghPut(`reviews/r${RV}.json`,payload(),MYREV_SHA,msg,keep);setSync('ok','محفوظ ✓')}catch(e2){rvDirty=true;setSync('err','لم يُحفظ — يعاد المحاولة');if(!keep)rvSchedule(30000)}}
   else if(e.rate){setSync('err','GitHub مشغول — يُحفظ بعد دقيقتين');rvSchedule(120000)}
   else{setSync('err',e.auth?'المفتاح غير صالح — كلّم المدير':'غير متصل — محفوظ في الجهاز مؤقتاً');if(!keep)rvSchedule(30000)}}
- rvSaving=false;rvCache();
+ rvSaving=false;rvCache();if(rvDirty&&!keep&&$('#sync').classList.contains('ok'))rvSchedule();
 }
 function rvList(){
  const me=reviewers()[RV-1],cm=rawCountedMap(),byCode={};D.items.forEach(x=>byCode[x[2]]=x);
@@ -551,8 +539,8 @@ function rvRender(keepScroll){
   if(x.cat!==pc){h+=`<div class="cat">${esc(D.cats[x.cat])}</div>`;pc=x.cat}
   const s=st(x),r=x.r||{};
   const ap=x.appr&&r.s==='fix'?(x.appr.d==='ok'&&x.appr.r==RV?'<span class="flag" style="background:#e3f5e9;color:#127a3a">✔ اعتمد المدير التصحيح</span>':x.appr.d==='no'&&x.appr.r==RV?'<span class="flag r">✖ رفض المدير التصحيح</span>':''):'';
-  h+=`<div class="item rv" data-code="${x.code}" style="grid-template-columns:1fr auto;background:${s==='ok'?'#f1fbf4':s==='fix'?'#fff6f6':s==='stale'?'#fff8e1':'#fff'}">
-   <div class="nm"><span class="code">${x.code}</span> — <span class="name">${esc(x.name)}</span> <span class="unit">(${esc(x.unit)})</span>
+  h+=`<div class="item rv" data-code="${esc(x.code)}" style="grid-template-columns:1fr auto;background:${s==='ok'?'#f1fbf4':s==='fix'?'#fff6f6':s==='stale'?'#fff8e1':'#fff'}">
+   <div class="nm"><span class="code">${esc(x.code)}</span> — <span class="name">${esc(x.name)}</span> <span class="unit">(${esc(x.unit)})</span>
     <div style="font-size:13px;margin-top:4px">الكمية المجرودة: <b style="font-size:17px;color:var(--navy)">${fmt(x.q)}</b> <span class="pill" style="background:${COLORS[x.pn-1]};margin-right:6px">${x.pn}. ${esc(x.person)}</span>${x.note?` <span style="color:#555">📝 ${esc(x.note)}</span>`:''}
     ${s==='stale'?`<span class="flag">الجارد عدّل الكمية بعد مراجعتك (كانت ${fmt(+r.cq)})</span>`:''} ${ap}</div></div>
    <div style="display:flex;gap:6px;align-items:center">
@@ -574,7 +562,7 @@ function rvRender(keepScroll){
  document.querySelectorAll('.item.rv').forEach(el=>{const code=el.dataset.code,x=byCode[code];
   el.querySelector('.rok').onclick=()=>{TOUCH[code]=1;const cur=MYREV.items[code];if(cur&&cur.s==='ok'&&!x.stale)delete MYREV.items[code];else MYREV.items[code]={s:'ok',cq:x.q,t:new Date().toISOString()};rvDirty=true;rvCache();rvSchedule();rvRender(true)};
   el.querySelector('.rfix').onclick=()=>{TOUCH[code]=1;const cur=MYREV.items[code];if(cur&&cur.s==='fix'&&!x.stale){delete MYREV.items[code];rvDirty=true;rvCache();rvSchedule();rvRender(true);return}
-   x._open=true;OPEN[code]=1;rvRender(true);const i=document.querySelector(`.item.rv[data-code="${code}"] .rq2`);if(i)i.focus()};
+   x._open=true;OPEN[code]=1;rvRender(true);const i=document.querySelector(`.item.rv[data-code="${CSS.escape(code)}"] .rq2`);if(i)i.focus()};
   const qi=el.querySelector('.rq2'),ni=el.querySelector('.rn');
   const commit=()=>{const v=normNum(qi.value);if(v===''||isNaN(+v)){return}const cur=MYREV.items[code]||{};
    MYREV.items[code]={s:'fix',q:v,cq:x.q,n:ni?ni.value.trim():'',t:new Date().toISOString()};delete OPEN[code];rvDirty=true;rvCache();rvSchedule()};
@@ -623,7 +611,7 @@ async function renderApprove(silent){
  const vis=()=>{const terms=norm(AF.q.trim()).split(/\s+/).filter(Boolean);return rows.filter(r=>(AF.s==='all'||r.status===AF.s)&&(!AF.r||r.n==AF.r)&&terms.every(t=>norm(r.code+' '+r.name).includes(t))).sort((a,b)=>Math.abs(b.dv||0)-Math.abs(a.dv||0)||String(a.code).localeCompare(String(b.code),undefined,{numeric:true}))};
  const draw=()=>{const l=vis();$('#aall').style.display=AF.s==='pending'&&l.some(r=>!r.stale)?'':'none';$('#aall').textContent='✔ اعتماد كل الظاهر ('+l.filter(r=>!r.stale).length+')';delete $('#aall').dataset.arm;
   $('#atbl').innerHTML='<tr><th>رقم</th><th>الصنف</th><th>الجارد</th><th>كمية الجارد</th><th>المراجع</th><th style="background:#9c6500">الكمية الصحيحة</th><th>الفرق</th><th>قيمة الفرق</th><th>السبب</th><th>القرار</th></tr>'+
-  l.map(r=>`<tr data-c="${r.code}" data-n="${r.n}" style="background:${r.status==='ok'?'#f1fbf4':r.status==='no'?'#f6f6f6':r.stale?'#fff8e1':''}"><td class="c">${r.code}</td><td>${esc(r.name)} <small style="color:#777">(${esc(r.unit)})</small>${r.other?' <span class="flag">مراجعان مختلفان</span>':''}${r.stale?' <span class="flag">الجارد عدّل الكمية بعد المراجعة</span>':''}</td>
+  l.map(r=>`<tr data-c="${esc(r.code)}" data-n="${r.n}" style="background:${r.status==='ok'?'#f1fbf4':r.status==='no'?'#f6f6f6':r.stale?'#fff8e1':''}"><td class="c">${esc(r.code)}</td><td>${esc(r.name)} <small style="color:#777">(${esc(r.unit)})</small>${r.other?' <span class="flag">مراجعان مختلفان</span>':''}${r.stale?' <span class="flag">الجارد عدّل الكمية بعد المراجعة</span>':''}</td>
    <td style="font-size:12px">${r.pn?`<span class="pill" style="background:${COLORS[r.pn-1]}">${r.pn}</span> ${esc(r.person)}`:'—'}</td><td class="c"><b>${r.cq==null?'—':fmt(r.cq)}</b></td>
    <td style="font-size:12px">م${r.n}. ${esc(RVS[r.n-1].name||'')}</td><td class="c" style="font-weight:bold;background:#fffbea;font-size:15px">${fmt(r.nq)}</td>
    <td class="c" style="font-weight:bold;color:${r.d>0?'#127a3a':r.d<0?'#c00000':'#888'}">${r.d==null?'':(r.d>0?'+':'')+fmt(r.d)}</td><td class="c">${r.dv==null?'—':(r.dv>0?'+':'')+money(r.dv)}</td>
@@ -667,21 +655,31 @@ function toNum(v){if(typeof v==='number')return isFinite(v)?v:null;let t=String(
 const SOFT=[[/digital ?pro|ديجيتال ?برو|ديجتال ?برو|رصيد المخزن بسعر (التكلفة|البيع)/i,'DigitalPro'],[/odoo|أودو|اودو/i,'Odoo'],[/qoyod|قيود/i,'Qoyod (قيود)'],[/daftra|دفتره|دفترة/i,'Daftra (دفترة)'],[/rewaa|رواء/i,'Rewaa (رواء)'],[/wafeq|وافق/i,'Wafeq (وافق)'],[/zoho/i,'Zoho'],[/quickbooks/i,'QuickBooks'],[/\bsap\b/i,'SAP'],[/dynamics/i,'Microsoft Dynamics'],[/onyx|أونكس|اونكس/i,'Onyx (أونكس)'],[/الأمين|الامين|al ?ameen/i,'الأمين'],[/foodics|فودكس/i,'Foodics'],[/erpnext/i,'ERPNext'],[/sage/i,'Sage'],[/tally/i,'Tally'],[/الراصد|al ?rased/i,'الراصد'],[/ميزان|mezan/i,'ميزان'],[/edara|برنامج إدارة/i,'Edara'],[/smacc|سماك/i,'SMACC (سماك)'],[/aljazeera|الجزيرة/i,'الجزيرة'],[/qbs|quantum/i,'Quantum'],[/excel/i,'Excel']];
 function detectSoftware(text){for(const[re,n]of SOFT)if(re.test(text))return n;return ''}
 function loadScript(src,test){return test()?Promise.resolve():new Promise((ok,no)=>{const s=document.createElement('script');s.src=src;s.onload=()=>{let n=0;const w=()=>{if(test())ok();else if(++n>100)no(new Error('مكتبة القراءة لم تعمل'));else setTimeout(w,50)};w()};s.onerror=()=>no(new Error('تعذّر تحميل مكتبة القراءة — تأكد من الإنترنت'));document.head.appendChild(s)})}
-async function readExcel(file){await loadScript('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js',()=>window.XLSX);
- const wb=XLSX.read(await file.arrayBuffer(),{type:'array'});let best=null;
- wb.SheetNames.forEach(n=>{const aoa=XLSX.utils.sheet_to_json(wb.Sheets[n],{header:1,defval:'',raw:true,blankrows:false});if(!best||aoa.length>best.aoa.length)best={aoa,name:n}});
- const meta=[best.name,(wb.Props&&(wb.Props.Application||''))+' '+(wb.Props&&(wb.Props.Author||wb.Props.Company||''))].join(' ');return {aoa:best.aoa,meta}}
-async function readPdf(file){await loadScript('https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js',()=>window.pdfjsLib);
- pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
- const pdf=await pdfjsLib.getDocument({data:await file.arrayBuffer()}).promise;let meta='';try{const m=await pdf.getMetadata();meta=[m.info&&m.info.Producer,m.info&&m.info.Creator,m.info&&m.info.Title].join(' ')}catch(e){}
+async function readExcel(file){const buf=await file.arrayBuffer();
+ const res=await new Promise((ok,no)=>{const w=new Worker('vendor/xlsx-worker.js');const t=setTimeout(()=>{w.terminate();no(new Error('الملف أخذ وقت طويل — صدّره من جديد وجرّب'))},90000);const end=()=>{clearTimeout(t);w.terminate()};
+  w.onmessage=e=>{end();e.data.error?no(new Error(e.data.error)):ok(e.data)};w.onerror=()=>{end();no(new Error('مكتبة القراءة لم تعمل — تأكد من الإنترنت'))};w.postMessage(buf,[buf])});
+ const L=res.sheets.filter(x=>x.aoa.length>1);if(!L.length)throw new Error('الملف فاضي');
+ // one sheet per warehouse with the same columns: join them and use the sheet name as the warehouse
+ const inf=L.map(x=>{const an=analyze(x.aoa);return {...x,an,sig:an.header.map(nrm).filter(Boolean).join('|')}});
+ const best=inf.reduce((a,b)=>b.aoa.length>a.aoa.length?b:a);const same=inf.filter(x=>x.an.hi>=0&&x.sig===best.sig&&x.an.map.name!=null&&x.an.map.qty!=null);
+ let aoa=best.aoa,used=[best];
+ if(same.length>1){used=same;const wc=best.an.map.wh,nc=Math.max(...same.map(x=>x.an.ncol));aoa=best.aoa.slice(0,best.an.hi);
+  const pad=(r,v)=>wc!=null?r:[...Array.from({length:nc},(_,i)=>r[i]??''),v];aoa.push(pad(best.aoa[best.an.hi],'المستودع'));same.forEach(x=>x.aoa.slice(x.an.hi+1).forEach(r=>aoa.push(pad(r,x.name))))}
+ return {aoa,meta:best.name+' '+res.props,ignored:inf.filter(x=>!used.includes(x)).map(x=>x.name)}}
+async function readPdf(file){await loadScript('vendor/pdf.min.js',()=>window.pdfjsLib);
+ pdfjsLib.GlobalWorkerOptions.workerSrc='vendor/pdf.worker.min.js';
+ const pdf=await pdfjsLib.getDocument({data:await file.arrayBuffer(),isEvalSupported:false}).promise;let meta='';try{const m=await pdf.getMetadata();meta=[m.info&&m.info.Producer,m.info&&m.info.Creator,m.info&&m.info.Title].join(' ')}catch(e){}
  const lines=[];for(let pn=1;pn<=pdf.numPages;pn++){const pg=await pdf.getPage(pn);const tc=await pg.getTextContent();const L=[];
   tc.items.forEach(it=>{const str=it.str.trim();if(!str)return;const x=it.transform[4]+(it.width||0)/2,y=it.transform[5];let ln=L.find(l=>Math.abs(l.y-y)<5.5);if(!ln){ln={y,cells:[]};L.push(ln)}ln.cells.push({x,str,w:it.width||0})});
   L.sort((a,b)=>b.y-a.y).forEach(l=>{l.cells.sort((a,b)=>a.x-b.x);l.cells.y=l.y;l.cells.pg=pn;lines.push(l.cells)})}
+ // some programs write every Arabic letter as a separate shaped glyph: turn glyphs back into normal letters
+ const arF=lines.flat().filter(c=>/[\u0600-\u06FF\uFB50-\uFEFC]/.test(c.str));const glyph=arF.length>20&&arF.filter(c=>[...c.str].length===1).length>arF.length*0.6;
+ if(glyph)arF.forEach(c=>{if(/^[\uFB50-\uFEFC\s]{2,}$/.test(c.str))c.str=[...c.str].reverse().join('');c.str=c.str.normalize('NFKC')});
  // group adjacent fragments of the same cell (kept as fragments; joined after we know the text direction)
  const groups=lines.map(cs=>{const o=[];cs.forEach(c=>{const p=o[o.length-1];if(p&&(c.x-c.w/2)-(p.r)<4){p.fr.push(c);p.r=c.x+c.w/2;p.x=(p.l+p.r)/2}else o.push({fr:[c],l:c.x-c.w/2,r:c.x+c.w/2,x:c.x})});return o});
  const AR=/[\u0600-\u06FF]/;
  const revS=t=>AR.test(t)?[...t].reverse().join('').replace(/[0-9٠-٩.,]+/g,m=>[...m].reverse().join('')).replace(/[()]/g,c=>c==='('?')':'('):t;
- const joinL=g=>{const ar=g.fr.some(f=>AR.test(f.str));const fr=g.fr.slice().sort((a,b)=>ar?b.x-a.x:a.x-b.x);let o='';fr.forEach((f,i)=>{if(i){const p=fr[i-1];const gap=ar?((p.x-p.w/2)-(f.x+f.w/2)):((f.x-f.w/2)-(p.x+p.w/2));o+=(ar||gap>1.5)?' ':''}o+=f.str});return o.replace(/\s+/g,' ').trim()};
+ const joinL=g=>{const ar=g.fr.some(f=>AR.test(f.str));const fr=g.fr.slice().sort((a,b)=>ar?b.x-a.x:a.x-b.x);let o='';fr.forEach((f,i)=>{if(i){const p=fr[i-1];const gap=ar?((p.x-p.w/2)-(f.x+f.w/2)):((f.x-f.w/2)-(p.x+p.w/2));o+=((ar&&!glyph)||gap>1.5)?' ':''}o+=f.str});return o.replace(/\s+/g,' ').trim()};
  const joinV=g=>revS(g.fr.slice().sort((a,b)=>a.x-b.x).map(f=>f.str).join(' ').replace(/\s+/g,' ').trim());
  const mk=j=>groups.map(cs=>cs.map(g=>({x:g.x,str:j(g)})));
  const kwHits=L=>L.slice(0,80).reduce((a,cs)=>a+scoreRow(cs.map(c=>c.str)),0);
@@ -740,10 +738,11 @@ function analyze(aoa){
  if(map.code==null){for(let c=0;c<ncol;c++)if(!taken.has(c)&&stat[c].ne>=N*0.9&&(stat[c].int>=stat[c].ne*0.9||stat[c].len<14)){const vals=new Set(body.map(r=>String(r[c])));if(vals.size>=body.length*0.9){map.code=c;taken.add(c);break}}}
  return {hi,map,ncol,header:hi>=0?aoa[hi]:[]};
 }
-function extractRows(aoa,an){const m=an.map,out=[];
+function extractRows(aoa,an){const m=an.map,out=[];out.skipped=0;
  aoa.slice(an.hi+1).forEach(r=>{const name=String(r[m.name]??'').trim();const code=m.code!=null?String(r[m.code]??'').trim():'';const q=toNum(r[m.qty]);
-  if(!name&&!code)return;if(q==null)return;if(/^(الاجمالي|الإجمالي|المجموع|اجمالي|إجمالي|total|grand total)/i.test(name)||/^(الاجمالي|الإجمالي|total)/i.test(code))return;
+  if(!name&&!code)return;if(/^(الاجمالي|الإجمالي|المجموع|اجمالي|إجمالي|total|grand total)/i.test(name)||/^(الاجمالي|الإجمالي|total)/i.test(code))return;
   if(code&&fieldScore('code',code))return; // repeated header row
+  if(q==null){if(name&&(m.code==null||code))out.skipped++;return}
   out.push({code:code||name,name:name||code,unit:m.unit!=null?String(r[m.unit]??'').trim():'',qty:q,cost:m.cost!=null?toNum(r[m.cost]):null,wh:m.wh!=null?String(r[m.wh]??'').trim():'',group:m.group!=null?String(r[m.group]??'').trim():'',barcode:m.barcode!=null?String(r[m.barcode]??'').trim():''})});
  return out}
 function colLabel(an,c){const h=String(an.header[c]??'').trim();return `عمود ${c+1}${h?' — '+h:''}`}
@@ -767,7 +766,7 @@ async function renderUpload(){
   try{const isPdf=/\.pdf$/i.test(f.name)||f.type==='application/pdf';const r=isPdf?await readPdf(f):await readExcel(f);
    const an=analyze(r.aoa);const top=r.aoa.slice(0,Math.max(12,an.hi)).flat().join(' ')+' '+r.meta+' '+f.name;
    const sig=an.header.map(nrm).filter(Boolean).join('|');const saved=SETTINGS.mappings[sig];if(saved)Object.assign(an.map,saved);
-   UP={file:f.name,aoa:r.aoa,an,sig,software:detectSoftware(top)||(SETTINGS.software||''),pdf:isPdf};upPreview()}
+   UP={file:f.name,aoa:r.aoa,an,sig,ignored:r.ignored||[],software:detectSoftware(top)||(SETTINGS.software||''),pdf:isPdf};upPreview()}
   catch(e){$('#upRes').innerHTML=`<div class="empty" style="color:#c00000">تعذّر قراءة الملف: ${esc(e.message)}</div>`}};
 }
 function upPreview(){
@@ -790,6 +789,7 @@ function upPreview(){
  <div class="cards"><div class="kpi"><div class="l">الملف</div><div class="v" style="font-size:14px">${esc(UP.file)}</div></div><div class="kpi"><div class="l">البرنامج</div><div class="v" style="font-size:15px"><input id="upSoft" class="inp" style="width:100%;font-weight:bold" value="${esc(UP.software)}" placeholder="غير معروف — اكتب اسمه"></div></div><div class="kpi ${rows.length?'green':'red'}"><div class="l">أصناف مقروءة</div><div class="v">${rows.length}</div></div><div class="kpi"><div class="l">صف العناوين</div><div class="v" style="font-size:15px">${an.hi>=0?'صف '+(an.hi+1):'غير موجود'}</div></div></div>
  <h3 style="color:var(--navy);margin:10px 0 6px;font-size:15px">الأعمدة اللي تعرّفت عليها <small style="font-weight:normal;color:#555">— غيّر أي واحد لو غلط</small></h3>
  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px">${FIELDS.map(([f,l,req])=>`<label style="font-size:13px">${l}${req?' <b style="color:#c00000">*</b>':''}<select class="inp upmap" data-f="${f}" style="width:100%;border-color:${an.map[f]!=null?'#127a3a':req?'#c00000':'var(--line)'}">${opts(an.map[f])}</select></label>`).join('')}</div>
+ ${an.hi<0?'<p class="neg" style="font-size:14px;font-weight:bold">⚠ ما تعرّفت على عناوين الأعمدة، فالاختيار تحت تخمين. راجع كل عمود مع المعاينة قبل الحفظ.</p>':''}${rows.skipped?`<p class="neg" style="font-size:13px">⚠ ${rows.skipped} صف فيه صنف بدون كمية وما انقرأ. لو هذي أصناف رصيدها صفر، صدّر التقرير والكمية مكتوبة 0.</p>`:''}${UP.ignored.length?`<p class="neg" style="font-size:13px">⚠ في الملف أوراق ما انقرأت لأن أعمدتها مختلفة: ${UP.ignored.map(esc).join('، ')}</p>`:''}
  ${an.map.cost==null?'<p style="font-size:13px;color:#9c6500">⚠ ما لقيت عمود تكلفة — تبويب «التكاليف والفروقات» يحتاج تقرير فيه التكلفة.</p>':''}
  <h3 style="color:var(--navy);margin:14px 0 6px;font-size:15px">معاينة أول الأصناف</h3>
  <div style="overflow:auto"><table><tr><th>رقم الصنف</th><th>الاسم</th><th>الوحدة</th><th>الكمية</th><th>التكلفة</th><th>المستودع</th><th>المجموعة</th></tr>${sample.map(r=>`<tr><td>${esc(r.code)}</td><td>${esc(r.name)}</td><td>${esc(r.unit)}</td><td class="c">${fmt(r.qty)}</td><td class="c">${r.cost==null?'—':fmt(r.cost)}</td><td>${esc(r.wh)}</td><td>${esc(r.group)}</td></tr>`).join('')||'<tr><td colspan="7" class="c" style="padding:14px;color:#c00000">ما قدرت أقرأ أصناف — اختر عمود الاسم والكمية يدوياً</td></tr>'}</table></div>
@@ -823,7 +823,7 @@ async function upSave(){
   const saveW=W;const sum=[];
   for(const t of targets){W=t.x.id;msg('جاري حفظ '+esc(t.x.name)+'…');const cur=await ghGet('data.json');const old=cur.data;const nd=buildData(t.rows,t.x.name,old);
    const removed=old?old.items.filter(x=>!nd.items.some(y=>y[2]===x[2])).length:0,added=old?nd.items.filter(y=>!old.items.some(x=>x[2]===y[2])).length:nd.items.length,changed=old?nd.items.filter(y=>{const o=old.items.find(x=>x[2]===y[2]);return o&&Math.abs(o[5]-y[5])>1e-9}).length:0;
-   await ghPut('data.json',nd,cur.sha,'تقرير المخزون '+t.x.name);sum.push(`<b>${esc(t.x.name)}</b>: ${nd.items.length} صنف${old?` — تغيّرت كمية ${changed}، جديد ${added}، اختفى من التقرير ${removed}`:''}`)}
+   await ghPut('data.json',nd,cur.sha,'تقرير المخزون '+t.x.name);sum.push(`<b>${esc(t.x.name)}</b>: ${nd.items.length} صنف${old?` — تغيّرت كمية ${changed}، جديد ${added}، اختفى من التقرير ${removed}${removed?' (جردها محفوظ لكن ما يظهر إلا إذا رجعت في تقرير لاحق)':''}`:''}`)}
   W=saveW;SETTINGS.software=UP.software;if(UP.sig)SETTINGS.mappings[UP.sig]=UP.an.map;SETTINGS.updated=new Date().toISOString();
   try{SETTINGS_SHA=await ghPut('/settings.json',SETTINGS,SETTINGS_SHA,'إعدادات الجرد')}catch(e){if(e.conflict){const r=await ghGet('/settings.json');SETTINGS_SHA=await ghPut('/settings.json',{...(r.data||{}),...SETTINGS,warehouses:SETTINGS.warehouses},r.sha,'إعدادات الجرد')}else throw e}
   msg('<span style="color:#127a3a">✔ تم الحفظ</span>');
@@ -862,7 +862,7 @@ async function pull(){
  COUNTS.items=COUNTS.items||{};
 }
 function cacheLocal(){try{localStorage.setItem(LKEY(),JSON.stringify({items:COUNTS.items,pending:dirty}))}catch(e){}}
-const SAVE_GAP=45000; let lastSaveAt=0;
+const SAVE_GAP=75000; let lastSaveAt=0;
 function scheduleSave(ms){if(ms!=null){clearTimeout(saveT);saveT=setTimeout(doSave,ms);return}
  if(saveT)return; const wait=Math.max(3000,SAVE_GAP-(Date.now()-lastSaveAt)); saveT=setTimeout(doSave,wait)}
 async function doSave(keep){
@@ -872,18 +872,18 @@ async function doSave(keep){
  const me=CONFIG.persons[P-1];
  const payload=()=>({person:P,name:me.name||'',items:COUNTS.items,updated:new Date().toISOString()});
  const msg=`جرد ${me.name||'الشخص '+P}`;
- const fail=e=>{
+ const fail=e=>{dirty=true;
   if(e.auth){setSync('err','المفتاح غير صالح — كلّم المدير');toast('تعذّر الحفظ: المفتاح غير صالح أو منتهي. الإدخالات محفوظة في جهازك.')}
   else if(e.rate){setSync('err','GitHub مشغول — يُحفظ بعد دقيقتين');scheduleSave(120000)}
   else{setSync('err','غير متصل — محفوظ في الجهاز مؤقتاً');scheduleSave(30000)}};
- try{CSHA=await ghPut(`counts/p${P}.json`,payload(),CSHA,msg,keep);dirty=false;lastSaveAt=Date.now();setSync('ok','محفوظ في GitHub ✓')}
- catch(e){
+ try{dirty=false;CSHA=await ghPut(`counts/p${P}.json`,payload(),CSHA,msg,keep);lastSaveAt=Date.now();setSync('ok','محفوظ في GitHub ✓')}
+ catch(e){dirty=true;
   if(e.conflict){try{const r=await ghGet(`counts/p${P}.json`);if(r.data){for(const[c,o]of Object.entries(r.data.items||{})){const m=COUNTS.items[c];if(!m||(o.t||'')>(m.t||''))COUNTS.items[c]=o}}CSHA=r.sha;
-    CSHA=await ghPut(`counts/p${P}.json`,payload(),CSHA,msg,keep);dirty=false;lastSaveAt=Date.now();setSync('ok','محفوظ في GitHub ✓')}catch(e2){fail(e2)}}
+    dirty=false;CSHA=await ghPut(`counts/p${P}.json`,payload(),CSHA,msg,keep);lastSaveAt=Date.now();setSync('ok','محفوظ في GitHub ✓')}catch(e2){fail(e2)}}
   else fail(e);
  }
  saving=false;cacheLocal();
- if(dirty&&!saveT&&!keep)scheduleSave();
+ if(dirty&&!saveT)scheduleSave();if(dirty&&$('#sync').classList.contains('ok'))setSync('wait','فيه إدخال جديد — يُرفع بعد قليل');
 }
 function render(){
  const q=norm($('#q').value.trim()),f=$('#filter').value,terms=q.split(/\s+/).filter(Boolean);
@@ -904,8 +904,8 @@ function render(){
   if(it.cat!==pc){h+=`<div class="cat" id="cat${it.cat}">${esc(D.cats[it.cat])}</div>`;pc=it.cat;pg=null}
   if(it.grp!==pg){h+=`<div class="grp">${esc(it.grp)} <span>(${gc[it.cat+'|'+it.grp]})</span></div>`;pg=it.grp}
   const s=COUNTS.items[it.code]||{},c=counted(it),d=c?(+s.q-it.sys):null;
-  h+=`<div class="item ${c?'counted':''}" data-code="${it.code}">
-   <div class="nm"><span class="code">${it.code}</span> — <span class="name">${esc(it.name)}</span> <span class="unit">(${esc(it.unit)})</span>${c&&s.t?`<span class="when">✓ ${new Date(s.t).toLocaleString('en-GB',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</span>`:''}</div>
+  h+=`<div class="item ${c?'counted':''}" data-code="${esc(it.code)}">
+   <div class="nm"><span class="code">${esc(it.code)}</span> — <span class="name">${esc(it.name)}</span> <span class="unit">(${esc(it.unit)})</span>${c&&s.t?`<span class="when">✓ ${new Date(s.t).toLocaleString('en-GB',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</span>`:''}</div>
    <div class="sys ${it.sys<0?'neg':''}"><small>بالنظام</small>${fmt(it.sys)}</div>
    <div class="qc"><input class="q" type="text" inputmode="decimal" autocomplete="off" placeholder="الفعلي" value="${c?esc(s.q):''}"></div>
    <div class="diff ${d==null?'':Math.abs(d)<1e-9?'z':d>0?'p':'m'}">${d==null?'':(d>0?'+':'')+fmt(d)}</div>
@@ -923,13 +923,13 @@ $('#main').addEventListener('input',e=>{const row=e.target.closest('.item');if(!
   row.classList.toggle('counted',c);const de=row.querySelector('.diff');de.className='diff '+(d==null?'':Math.abs(d)<1e-9?'z':d>0?'p':'m');de.textContent=d==null?'':(d>0?'+':'')+fmt(d)}
  if(e.target.classList.contains('n')){s.n=e.target.value;s.t=s.t||new Date().toISOString()}
  if((s.q===''||s.q==null)&&!s.n){COUNTS.items[code]={q:'',n:'',t:new Date().toISOString()}}
- dirty=true;cacheLocal();setSync('wait','محفوظ في الجهاز — يُرفع لـ GitHub خلال دقيقة');scheduleSave();clearTimeout(window._st);window._st=setTimeout(()=>updStats(),400)});
+ dirty=true;cacheLocal();setSync('wait','محفوظ في الجهاز — يُرفع لـ GitHub خلال دقيقة أو دقيقتين');scheduleSave();clearTimeout(window._st);window._st=setTimeout(()=>updStats(),400)});
 $('#main').addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.classList.contains('q')){e.preventDefault();const all=[...document.querySelectorAll('input.q')],i=all.indexOf(e.target);if(all[i+1]){all[i+1].focus();all[i+1].select()}}});
 let tq;$('#q').addEventListener('input',()=>{clearTimeout(tq);tq=setTimeout(()=>{render();scrollTo(0,0)},200)});
 $('#filter').onchange=()=>{render();scrollTo(0,0)};
 $('#menuBtn').onclick=()=>$('#nav').classList.toggle('open');
-$('#refreshBtn').onclick=async()=>{if(dirty){await doSave()}const c=await ghGet('config.json').catch(()=>null);if(c&&c.data){CONFIG=c.data;CONFIG_SHA=c.sha}await workerReinit()};
-async function workerReinit(){const me=CONFIG.persons[P-1];MYCATS=me.cats.slice().sort((a,b)=>a-b);MINE=D.items.filter(x=>MYCATS.includes(x[0])).map(x=>({cat:x[0],grp:x[1],code:x[2],name:x[3],unit:x[4],sys:x[5],k:norm(x[2]+' '+x[3])}));await pull();render();toast('تم التحديث')}
+$('#refreshBtn').onclick=async()=>{if(dirty){await doSave()}const nd=await ghGet('data.json').catch(()=>null);if(nd&&nd.data)D=nd.data;const c=await ghGet('config.json').catch(()=>null);if(c&&c.data){CONFIG=c.data;CONFIG_SHA=c.sha}await workerReinit()};
+async function workerReinit(){const me=CONFIG.persons[P-1];if(!me){location.reload();return}MYCATS=me.cats.slice().sort((a,b)=>a-b);MINE=D.items.filter(x=>MYCATS.includes(x[0])).map(x=>({cat:x[0],grp:x[1],code:x[2],name:x[3],unit:x[4],sys:x[5],k:norm(x[2]+' '+x[3])}));await pull();render();toast('تم التحديث')}
 if(!ADMIN)$('#menuBtn').style.display='';else $('#menuBtn').remove();
 boot();
 </script>
