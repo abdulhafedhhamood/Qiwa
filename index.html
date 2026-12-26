@@ -510,20 +510,20 @@ async function rvPull(){
  setSync('wait','جاري التحميل…');
  let local=null;try{local=JSON.parse(localStorage.getItem(rvKey())||'null')}catch(e){}
  try{await loadAll();const r=await ghGet(`reviews/r${RV}.json`);MYREV=r.data||{items:{}};MYREV.items=MYREV.items||{};MYREV_SHA=r.sha;
-  if(local&&local.pending){mergeInto(MYREV,local);rvDirty=true;rvSchedule(300)}else setSync('ok','محفوظ ✓')}
+  if(local&&local.pending&&afterReset(local,MYREV)){mergeInto(MYREV,local);rvDirty=true;rvSchedule(300)}else setSync('ok','محفوظ ✓')}
  catch(e){if(local){MYREV=local;rvDirty=!!local.pending}setSync('err',e.auth?'المفتاح غير صالح — كلّم المدير':'غير متصل — يُحفظ في الجهاز مؤقتاً')}
 }
 async function rvRefresh(){try{await loadAll();rvRender(true)}catch(e){}}
-function rvCache(){try{localStorage.setItem(rvKey(),JSON.stringify({items:MYREV.items,pending:rvDirty}))}catch(e){}}
+function rvCache(){try{localStorage.setItem(rvKey(),JSON.stringify({items:MYREV.items,reset:MYREV.reset,pending:rvDirty}))}catch(e){}}
 function rvSchedule(ms){clearTimeout(rvT);rvT=setTimeout(rvSave,ms==null?4000:ms)}
 async function rvSave(keep){
  clearTimeout(rvT);if(!rvDirty)return;if(rvSaving){if(!keep)rvSchedule(4000);return}
  rvSaving=true;setSync('wait','جاري الحفظ…');const me=reviewers()[RV-1];
- const payload=()=>({reviewer:RV,name:me.name||'',items:MYREV.items,updated:new Date().toISOString()});
+ const payload=()=>({reviewer:RV,name:me.name||'',items:MYREV.items,...(MYREV.reset?{reset:MYREV.reset}:{}),updated:new Date().toISOString()});
  const msg='مراجعة '+(me.name||'المراجع '+RV);
  try{rvDirty=false;MYREV_SHA=await ghPut(`reviews/r${RV}.json`,payload(),MYREV_SHA,msg,keep);setSync('ok','محفوظ ✓')}
  catch(e){rvDirty=true;
-  if(e.conflict){try{const r=await ghGet(`reviews/r${RV}.json`);if(r.data)for(const[c,o]of Object.entries(r.data.items||{})){const m=MYREV.items[c];if(!m||(o.t||'')>(m.t||''))MYREV.items[c]=o}MYREV_SHA=r.sha;rvDirty=false;MYREV_SHA=await ghPut(`reviews/r${RV}.json`,payload(),MYREV_SHA,msg,keep);setSync('ok','محفوظ ✓')}catch(e2){rvDirty=true;setSync('err','لم يُحفظ — يعاد المحاولة');if(!keep)rvSchedule(30000)}}
+  if(e.conflict){try{const r=await ghGet(`reviews/r${RV}.json`);if(r.data&&r.data.reset&&r.data.reset!==MYREV.reset){afterReset(MYREV,r.data);await loadAll();rvRender(true);toast('المدير مسح الجرد السابق')}if(r.data)for(const[c,o]of Object.entries(r.data.items||{})){const m=MYREV.items[c];if(!m||(o.t||'')>(m.t||''))MYREV.items[c]=o}MYREV_SHA=r.sha;rvDirty=false;MYREV_SHA=await ghPut(`reviews/r${RV}.json`,payload(),MYREV_SHA,msg,keep);setSync('ok','محفوظ ✓')}catch(e2){rvDirty=true;setSync('err','لم يُحفظ — يعاد المحاولة');if(!keep)rvSchedule(30000)}}
   else if(e.rate){setSync('err','GitHub مشغول — يُحفظ بعد دقيقتين');rvSchedule(120000)}
   else{setSync('err',e.auth?'المفتاح غير صالح — كلّم المدير':'غير متصل — محفوظ في الجهاز مؤقتاً');if(!keep)rvSchedule(30000)}}
  rvSaving=false;rvCache();if(rvDirty&&!keep&&$('#sync').classList.contains('ok'))rvSchedule();
@@ -596,7 +596,7 @@ async function saveAppr(mut){
  setSync('wait','جاري الحفظ…');
  const go=async()=>{APPR_SHA=await ghPut('reviews/approvals.json',APPR,APPR_SHA,'اعتماد المراجعة')};
  mut(APPR);APPR.updated=new Date().toISOString();
- try{await go()}catch(e){if(e.conflict){const r=await ghGet('reviews/approvals.json');const remote=(r.data&&r.data.items)||{};const mine=APPR.items;APPR={items:remote};for(const c in mine){if(!remote[c]||(mine[c].t||'')>(remote[c].t||''))APPR.items[c]=mine[c]}APPR_SHA=r.sha;await go()}else throw e}
+ try{await go()}catch(e){if(e.conflict){const r=await ghGet('reviews/approvals.json');const remote=(r.data&&r.data.items)||{};afterReset(APPR,r.data);const mine=APPR.items;APPR={items:remote,...(APPR.reset?{reset:APPR.reset}:{})};for(const c in mine){if(!remote[c]||(mine[c].t||'')>(remote[c].t||''))APPR.items[c]=mine[c]}APPR_SHA=r.sha;await go()}else throw e}
  setSync('ok','محفوظ ✓')}
 async function renderApprove(silent){
  if(!silent){$('#adminView').innerHTML='<div class="empty">جاري تحميل المراجعات…</div>';setSync('wait','جاري التحميل…')}
@@ -803,7 +803,10 @@ async function renderUpload(){
   SETTINGS.warehouses.map(x=>`<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;border-bottom:1px solid var(--line);padding:8px 0"><b style="flex:1;min-width:140px">🏬 ${esc(x.name)}</b><button class="btn g upPick" data-w="${esc(x.id)}">📂 رفع ملفه</button></div>`).join('')+
   '<button class="btn o upPick" data-w="new" style="margin:10px 0">➕ مستودع جديد — اختر ملفه</button>'}
  ${D?`<span style="font-size:13px;color:#555;margin-right:10px">آخر تقرير: ${esc(D.file||'')} — ${esc(D.date||'')}${D.software?' — '+esc(D.software):''}</span>`:''}
- <div id="upRes"></div></div>`;
+ <div id="upRes"></div></div>${D?`<div class="card" id="clrCard" style="border-color:#e0b4b4"><h2 style="color:#c00000">🗑 مسح الجرد السابق — ${esc(whName())}</h2>
+ <p style="font-size:14px;margin:0 0 8px">يمسح كل الكميات اللي أدخلها الأشخاص والمراجعات والاعتمادات في <b>${esc(whName())}</b> فقط، ويبدأ الجرد من الصفر. التقرير والأشخاص والتوزيع والروابط تبقى كما هي.</p>
+ <button class="btn o" id="clrOpen" style="color:#c00000;border-color:#c00000">مسح الجرد السابق…</button><div id="clrBox"></div></div>`:''}`;
+ if($('#clrOpen'))$('#clrOpen').onclick=clrAsk;
  document.querySelectorAll('[name=upm]').forEach(e=>e.onchange=()=>{SETTINGS.upMode=e.value;UP=null;UPT=null;renderUpload()});
  document.querySelectorAll('.upPick').forEach(b=>b.onclick=()=>{UPT=b.dataset.w||null;$('#upFile').value='';$('#upFile').click()});
  $('#upFile').onchange=async()=>{const f=$('#upFile').files[0];if(!f)return;$('#upRes').innerHTML='<div class="empty">جاري قراءة الملف وتحليل الأعمدة…</div>';
@@ -813,6 +816,31 @@ async function renderUpload(){
    UP={file:f.name,aoa:r.aoa,an,sig,ignored:r.ignored||[],software:detectSoftware(top)||(SETTINGS.software||''),pdf:isPdf};upPreview()}
   catch(e){$('#upRes').innerHTML=`<div class="empty" style="color:#c00000">تعذّر قراءة الملف: ${esc(e.message)}</div>`}};
 }
+// ---- clear a warehouse's count (asks for the approved phone number; it guards against mistakes, the number itself is not written here)
+const CLR={s:'785f15378f2910a5b4941a90ee9a479e',h:'dbf7e1f899004168618648ed8a6548afd4485e69febd2999f93b961d805286e1',n:600000};
+async function clrOk(v){v=String(v).replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[۰-۹]/g,d=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/\D/g,'').replace(/^(00)?966/,'').replace(/^0/,'');if(v.length!==9)return false;
+ const k=await crypto.subtle.importKey('raw',new TextEncoder().encode(v),'PBKDF2',false,['deriveBits']);const b=await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',iterations:CLR.n,salt:Uint8Array.from(CLR.s.match(/../g),x=>parseInt(x,16))},k,256);
+ return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')===CLR.h}
+async function clrAsk(){const b=$('#clrOpen'),box=$('#clrBox');b.disabled=true;box.innerHTML='<div class="empty">جاري حساب الجرد الموجود…</div>';
+ await loadAll();if(!$('#clrBox'))return;b.disabled=false;if(LOAD_ERR){box.innerHTML='<p class="neg">تعذّر تحميل الجرد. تأكد من الإنترنت وحاول مرة ثانية.</p>';return}
+ const n=Object.keys(rawCountedMap()).length;
+ box.innerHTML=`<div style="border-top:1px solid var(--line);margin-top:10px;padding-top:10px"><p style="margin:0 0 8px">${n?`بينمسح جرد <b class="neg">${n}</b> صنف من <b>${esc(whName())}</b>.`:`ما فيه جرد مدخل في <b>${esc(whName())}</b> حالياً.`} للتأكيد اكتب رقم الجوال المعتمد:</p>
+ <input id="clrTel" class="inp" type="tel" inputmode="tel" autocomplete="off" dir="ltr" placeholder="05xxxxxxxx" style="font-size:17px;padding:9px;width:190px;text-align:center"> <button class="btn" id="clrGo" style="background:#c00000;border-color:#c00000;color:#fff">نعم، امسح الجرد</button> <button class="btn o" id="clrNo">إلغاء</button><div id="clrMsg" style="margin-top:8px;font-size:14px"></div></div>`;
+ $('#clrNo').onclick=()=>{box.innerHTML=''};$('#clrTel').focus();
+ $('#clrGo').onclick=async()=>{const m=t=>{const e=$('#clrMsg');if(e)e.innerHTML=t},g=$('#clrGo');g.disabled=true;m('جاري التحقق…');
+  if(!await clrOk($('#clrTel').value)){m('<span class="neg">رقم الجوال غير صحيح. ما انمسح شيء.</span>');g.disabled=false;return}
+  try{const k=await clearCount(m);ALL={};APPR={items:{}};APPR_SHA=null;REVS={};box.innerHTML=`<p style="color:#127a3a;font-weight:bold;margin:10px 0 0">✔ انمسح جرد ${k} صنف من ${esc(whName())}، وانحفظت منه نسخة احتياطية. خلّ الأشخاص يحدّثون صفحاتهم ويبدؤون من جديد.</p>`}
+  catch(e){m('<span class="neg">ما اكتمل المسح: '+esc(e.message)+' — اضغط الزر مرة ثانية.</span>');g.disabled=false}}}
+async function clearCount(m){m('جاري حفظ نسخة احتياطية…');const at=new Date().toISOString(),old={},files=[];
+ for(let i=1;i<=10;i++)files.push(`counts/p${i}.json`);for(let i=1;i<=3;i++)files.push(`reviews/r${i}.json`);files.push('reviews/approvals.json');
+ await Promise.all(files.map(async f=>{old[f]=await ghGet(f)}));
+ const has=f=>old[f].data&&Object.keys(old[f].data.items||{}).length>0;const all=new Set();files.slice(0,10).forEach(f=>{if(has(f))for(const c in old[f].data.items)if(hasQ(old[f].data.items[c]))all.add(c)});
+ if(files.some(has))await ghPut(`archive/${at.replace(/[:.]/g,'-')}.json`,{at,wh:D.wh,date:D.date,config:CONFIG,files:Object.fromEntries(files.filter(has).map(f=>[f,old[f].data]))},null,'نسخة احتياطية قبل مسح جرد '+whName());
+ m('جاري المسح…');
+ // every person's and reviewer's file is written (even if empty) so that a phone with the old count notices the clearing
+ for(const f of files){const n=+(f.match(/counts\/p(\d+)/)||[])[1];if(n>CONFIG.persons.length&&!old[f].sha)continue;let sha=old[f].sha;
+  for(let t=0;;t++){try{await ghPut(f,{items:{},reset:at,updated:at},sha,'مسح جرد '+whName());break}catch(e){if(!e.conflict||t>3)throw e;sha=(await ghGet(f)).sha}}}
+ return all.size}
 function upPreview(){
  const {an}=UP;const rows=extractRows(UP.aoa,an);UP.rows=rows;
  const whs=[...new Set(rows.map(r=>r.wh).filter(Boolean))];
@@ -907,16 +935,19 @@ async function workerInit(){
  window.addEventListener('pagehide',()=>{if(dirty)doSave(true)});
  window.addEventListener('online',()=>{if(dirty)scheduleSave(500)});
 }
+// The manager can clear a count. The cleared file carries the time of clearing; a phone still holding the older count
+// keeps only what was typed after that time. Returns false when nothing is left to send.
+function afterReset(mine,remote){if(remote&&remote.reset&&remote.reset!==mine.reset){for(const c in mine.items||{})if(!((mine.items[c].t||'')>remote.reset))delete mine.items[c];mine.reset=remote.reset}return Object.keys(mine.items||{}).length>0}
 function mergeInto(base,other){for(const c in other.items){const o=other.items[c],b=base.items[c];if(!b||(o.t||'')>(b.t||''))base.items[c]=o}return base}
 async function pull(){
  setSync('wait','جاري التحميل…');await loadOthers();
  let local=null;try{local=JSON.parse(localStorage.getItem(LKEY())||'null')}catch(e){}
  try{const r=await ghGet(`counts/p${P}.json`);COUNTS=r.data||{items:{}};CSHA=r.sha;
-  if(local&&local.pending){mergeInto(COUNTS,local);dirty=true;scheduleSave(300)}else setSync('ok','محفوظ في GitHub ✓')}
+  if(local&&local.pending&&afterReset(local,COUNTS)){mergeInto(COUNTS,local);dirty=true;scheduleSave(300)}else setSync('ok','محفوظ في GitHub ✓')}
  catch(e){if(local){COUNTS=local;dirty=!!local.pending}setSync('err','غير متصل — يُحفظ في الجهاز مؤقتاً')}
  COUNTS.items=COUNTS.items||{};
 }
-function cacheLocal(){try{localStorage.setItem(LKEY(),JSON.stringify({items:COUNTS.items,pending:dirty}))}catch(e){}}
+function cacheLocal(){try{localStorage.setItem(LKEY(),JSON.stringify({items:COUNTS.items,reset:COUNTS.reset,pending:dirty}))}catch(e){}}
 const SAVE_GAP=75000; let lastSaveAt=0;
 function scheduleSave(ms){if(ms!=null){clearTimeout(saveT);saveT=setTimeout(doSave,ms);return}
  if(saveT)return; const wait=Math.max(3000,SAVE_GAP-(Date.now()-lastSaveAt)); saveT=setTimeout(doSave,wait)}
@@ -925,7 +956,7 @@ async function doSave(keep){
  if(!dirty)return; if(saving){if(!keep)scheduleSave(5000);return}
  saving=true;setSync('wait','جاري الحفظ في GitHub…');
  const me=CONFIG.persons[P-1];
- const payload=()=>({person:P,name:me.name||'',items:COUNTS.items,updated:new Date().toISOString()});
+ const payload=()=>({person:P,name:me.name||'',items:COUNTS.items,...(COUNTS.reset?{reset:COUNTS.reset}:{}),updated:new Date().toISOString()});
  const msg=`جرد ${me.name||'الشخص '+P}`;
  const fail=e=>{dirty=true;
   if(e.auth){setSync('err','المفتاح غير صالح — كلّم المدير');toast('تعذّر الحفظ: المفتاح غير صالح أو منتهي. الإدخالات محفوظة في جهازك.')}
@@ -933,7 +964,7 @@ async function doSave(keep){
   else{setSync('err','غير متصل — محفوظ في الجهاز مؤقتاً');scheduleSave(30000)}};
  try{dirty=false;CSHA=await ghPut(`counts/p${P}.json`,payload(),CSHA,msg,keep);lastSaveAt=Date.now();setSync('ok','محفوظ في GitHub ✓')}
  catch(e){dirty=true;
-  if(e.conflict){try{const r=await ghGet(`counts/p${P}.json`);if(r.data){for(const[c,o]of Object.entries(r.data.items||{})){const m=COUNTS.items[c];if(!m||(o.t||'')>(m.t||''))COUNTS.items[c]=o}}CSHA=r.sha;
+  if(e.conflict){try{const r=await ghGet(`counts/p${P}.json`);const cleared=!!(r.data&&r.data.reset&&r.data.reset!==COUNTS.reset);if(cleared){afterReset(COUNTS,r.data);await loadOthers();render();toast('المدير مسح الجرد السابق — ابدأ الجرد من جديد')}if(r.data){for(const[c,o]of Object.entries(r.data.items||{})){const m=COUNTS.items[c];if(!m||(o.t||'')>(m.t||''))COUNTS.items[c]=o}}CSHA=r.sha;
     dirty=false;CSHA=await ghPut(`counts/p${P}.json`,payload(),CSHA,msg,keep);lastSaveAt=Date.now();setSync('ok','محفوظ في GitHub ✓')}catch(e2){fail(e2)}}
   else fail(e);
  }
