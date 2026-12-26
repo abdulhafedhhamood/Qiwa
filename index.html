@@ -646,7 +646,7 @@ async function renderApprove(silent){
 }
 
 // ================= رفع التقرير: قراءة ذكية لتقارير المخزون (Excel / PDF) =================
-const FIELDS=[['code','رقم الصنف',1],['name','اسم الصنف',1],['unit','الوحدة',0],['qty','الكمية بالنظام',1],['cost','التكلفة',0],['wh','المستودع',0],['group','المجموعة / الفئة',0],['barcode','الباركود',0],['batch','رقم الدفعة',0],['attr','اللون / المقاس / الشكل',0]];
+const FIELDS=[['code','رقم الصنف',1],['name','اسم الصنف',1],['unit','الوحدة',0],['qty','الكمية بالنظام',1],['cost','التكلفة',0],['wh','المستودع',0],['group','المجموعة / الفئة',0],['barcode','الباركود',0],['batch','رقم الدفعة',0],['attr','المواصفات (لون / مقاس / شكل)',0]];
 const KW={
  code:[/رقم ?الصنف/,/كود ?الصنف/,/رمز ?الصنف/,/^الكود$/,/^كود$/,/^رمز$/,/^الرقم$/,/^رقم$/,/item ?(code|no|number|#)/i,/^code$/i,/^sku$/i,/product ?code/i,/^الرقم المرجعي/,/^الصنف رقم/],
  name:[/اسم ?الصنف/,/^الصنف$/,/^البيان$/,/^الوصف$/,/اسم ?المنتج/,/^المنتج$/,/^اسم$/,/^الاسم$/,/item ?name/i,/description/i,/product ?name/i,/^name$/i,/^item$/i,/^product$/i],
@@ -657,7 +657,7 @@ const KW={
  group:[/^المجموعه/,/^الفئه/,/^التصنيف/,/^القسم$/,/مجموعه ?(الصنف|رئيسيه)/,/group/i,/category/i],
  barcode:[/باركود/,/barcode/i,/^ean/i],
  batch:[/^(رقم|رمز|كود) ?(ال)?(دفعه|تشغيله|باتش|لوت)/,/^(ال)?(دفعه|تشغيله|باتش|لوت)$/,/^(batch|lot)( ?(no|number|code|id|#)\.?)?$/i,/^(رقم )?(الدفعات|التشغيلات)$/],
- attr:[/^(وصف|اسم|بيان) ?(الدفعه|التشغيله)/,/^(ال)?لون/,/^(ال)?مقاس/,/^(ال)?حجم/,/^(ال)?شكل/,/^(colou?r|size|variant|shape)$/i]};
+ attr:[/^(وصف|اسم|بيان) ?(الدفعه|التشغيله)/,/^(ال)?مواصفات/,/^(ال)?لون/,/^(ال)?مقاس/,/^(ال)?حجم/,/^(ال)?شكل/,/^(colou?r|size|variant|shape)$/i]};
 const BAD=/قيمه|اجمالي|إجمالي|مجموع|total|value|amount|نسبه|%/i;
 function nrm(v){return norm(String(v??'').trim()).replace(/\s+/g,' ')}
 function fieldScore(f,txt){const t=nrm(txt);if(!t||t.length>40)return 0;if(f!=='name'&&f!=='code'&&f!=='group'&&BAD.test(t))return 0;if(f==='group'&&/قيمه|اجمالي|total|value/i.test(t))return 0;if(f==='cost'&&/بيع|sale/i.test(t))return 0;if(f==='qty'&&/قيمه|سعر|price|cost|تكلفه/i.test(t))return 0;
@@ -841,7 +841,7 @@ function upPreview(){
 function firstWord(s){const w=norm(String(s)).replace(/[()\[\]\-_/\\.,*×x0-9]+/g,' ').trim().split(/\s+/).filter(t=>t.length>1);return w[0]||'متفرقات'}
 function buildData(rows,whName,prev){
  // keys: code, or code·unit when the same code repeats with different units
- const cnt={};const bk=r=>r.batch||r.attr?r.code+'·'+(r.batch||r.attr):r.code;rows.forEach(r=>cnt[bk(r)]=(cnt[bk(r)]||0)+1);
+ const cnt={};const nc={};rows.forEach(r=>nc[r.code]=(nc[r.code]||0)+1);const bk=r=>r.batch?r.code+'·'+r.batch:r.attr&&nc[r.code]>1?r.code+'·'+r.attr:r.code;rows.forEach(r=>cnt[bk(r)]=(cnt[bk(r)]||0)+1);
  const useGroup=rows.some(r=>r.group);
  const cats=prev?prev.cats.slice():[];const ci=n=>{let i=cats.indexOf(n);if(i<0){cats.push(n);i=cats.length-1}return i};
  const prevByKey={};if(prev)prev.items.forEach(x=>prevByKey[x[2]]=x);
