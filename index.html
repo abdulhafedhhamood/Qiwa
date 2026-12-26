@@ -129,7 +129,7 @@ function setSync(cls,t){const e=$('#sync');e.className='sync '+cls;e.textContent
 // ---------- params / token ----------
 const H=new URLSearchParams(location.hash.slice(1));
 let K=H.get('k')||'';
-try{if(K)localStorage.setItem('jm_k',K);else K=localStorage.getItem('jm_k')||''}catch(e){}
+try{if(K)localStorage.setItem('qiwa_k',K);else K=localStorage.getItem('qiwa_k')||''}catch(e){}
 const P=H.get('p')?+H.get('p'):null;            // worker number 1..5
 let W=H.get('w')||'';let SETTINGS=null,SETTINGS_SHA=null;
 const RV=H.get('r')?+H.get('r'):null;             // reviewer number 1..3
@@ -193,7 +193,7 @@ function showSetup(err){
  <p>الصق مفتاح GitHub (Token) الخاص بالمستودع <b>${REPO}</b>. يُحفظ في هذا الجهاز ويُضاف تلقائياً لروابط الأشخاص.</p>
  <input class="inp" id="kIn" type="password" style="width:100%;margin:8px 0" placeholder="github_pat_…" autocomplete="off">
  <button class="btn" id="kSave">حفظ والمتابعة</button></div>`;
- $('#kSave').onclick=()=>{const v=$('#kIn').value.trim();if(!v)return;K=v;try{localStorage.setItem('jm_k',K)}catch(e){};history.replaceState(null,'',location.pathname);location.reload()};
+ $('#kSave').onclick=()=>{const v=$('#kIn').value.trim();if(!v)return;K=v;try{localStorage.setItem('qiwa_k',K)}catch(e){};history.replaceState(null,'',location.pathname);location.reload()};
 }
 
 // ---------- ADMIN ----------
@@ -489,7 +489,7 @@ function bindUpload(){const i=$('#cUp');if(!i)return;i.onchange=async()=>{const 
 // ================= REVIEWER PAGE =================
 let MYREV={items:{}},MYREV_SHA=null,rvDirty=false,rvSaving=false,rvT=null;
 const RF={q:'',p:'',c:'',s:'todo'};
-function rvKey(){return 'jm_rev_'+RV}
+function rvKey(){return 'qiwa_rev_w'+W+'_r'+RV}
 async function reviewerInit(){
  const me=reviewers()[RV-1];if(!me||RV>3){$('#sub').textContent='رابط غير صحيح';return}
  $('#title').firstChild.textContent='مراجعة الجرد — '+(me.name||('المراجع '+RV));
@@ -825,7 +825,7 @@ function dlCsv(rows,name){const csv='\ufeff'+rows.map(r=>r.map(v=>{const num=typ
 
 // ---------- WORKER ----------
 let MINE=[],MYCATS=[],COUNTS={items:{}},CSHA=null,dirty=false,saving=false,saveT=null;
-const LKEY=()=>'jm_cache_p'+P;
+const LKEY=()=>'qiwa_cache_w'+W+'_p'+P;
 const counted=it=>{const s=COUNTS.items[it.code];return !!s&&s.q!==''&&s.q!=null};
 async function workerInit(){
  const me=CONFIG.persons[P-1];if(!me){$('#sub').textContent='رابط غير صحيح';return}
