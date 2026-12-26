@@ -747,13 +747,22 @@ function extractRows(aoa,an){const m=an.map,out=[];
   out.push({code:code||name,name:name||code,unit:m.unit!=null?String(r[m.unit]??'').trim():'',qty:q,cost:m.cost!=null?toNum(r[m.cost]):null,wh:m.wh!=null?String(r[m.wh]??'').trim():'',group:m.group!=null?String(r[m.group]??'').trim():'',barcode:m.barcode!=null?String(r[m.barcode]??'').trim():''})});
  return out}
 function colLabel(an,c){const h=String(an.header[c]??'').trim();return `عمود ${c+1}${h?' — '+h:''}`}
-let UP=null;
+let UP=null,UPT=null; // UPT: warehouse id (or 'new') chosen before picking a file in "file per warehouse" mode
+const upMode=()=>SETTINGS.upMode==='each'?'each':'one';
 async function renderUpload(){
  $('#adminView').innerHTML=`<div class="card"><h2>📄 رفع تقرير المخزون</h2>
  <p style="font-size:14px;margin:0 0 10px">ارفع تقرير المخزون من برنامجك (<b>Excel</b> أو <b>PDF</b>). الموقع يتعرّف تلقائياً على الأعمدة (رقم الصنف، الاسم، الوحدة، الكمية، التكلفة، المستودع، المجموعة) وعلى اسم البرنامج، وتقدر تعدّل أي عمود قبل الحفظ. كل ما ترفع تقرير أحدث تتحدّث الكميات والتكاليف، والجرد المُدخل ما يتأثر.</p>
- <label class="btn g" style="cursor:pointer;display:inline-block;font-size:16px;padding:12px 18px">📂 اختر ملف التقرير<input type="file" id="upFile" accept=".xls,.xlsx,.xlsm,.csv,.pdf" style="display:none"></label>
+ <div style="border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:12px"><b>كيف ترفع المستودعات؟</b>
+ <label style="display:block;margin-top:8px"><input type="radio" name="upm" value="one" ${upMode()==='one'?'checked':''}> <b>ملف واحد</b> فيه كل المستودعات (فيه عمود اسم المستودع)</label>
+ <label style="display:block;margin-top:8px"><input type="radio" name="upm" value="each" ${upMode()==='each'?'checked':''}> <b>ملف مختلف لكل مستودع</b></label></div>
+ <input type="file" id="upFile" accept=".xls,.xlsx,.xlsm,.csv,.pdf" style="display:none">
+ ${upMode()==='one'?'<button class="btn g upPick" data-w="" style="font-size:16px;padding:12px 18px">📂 اختر ملف التقرير</button>':
+  SETTINGS.warehouses.map(x=>`<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;border-bottom:1px solid var(--line);padding:8px 0"><b style="flex:1;min-width:140px">🏬 ${esc(x.name)}</b><button class="btn g upPick" data-w="${esc(x.id)}">📂 رفع ملفه</button></div>`).join('')+
+  '<button class="btn o upPick" data-w="new" style="margin:10px 0">➕ مستودع جديد — اختر ملفه</button>'}
  ${D?`<span style="font-size:13px;color:#555;margin-right:10px">آخر تقرير: ${esc(D.file||'')} — ${esc(D.date||'')}${D.software?' — '+esc(D.software):''}</span>`:''}
  <div id="upRes"></div></div>`;
+ document.querySelectorAll('[name=upm]').forEach(e=>e.onchange=()=>{SETTINGS.upMode=e.value;UP=null;UPT=null;renderUpload()});
+ document.querySelectorAll('.upPick').forEach(b=>b.onclick=()=>{UPT=b.dataset.w||null;$('#upFile').value='';$('#upFile').click()});
  $('#upFile').onchange=async()=>{const f=$('#upFile').files[0];if(!f)return;$('#upRes').innerHTML='<div class="empty">جاري قراءة الملف وتحليل الأعمدة…</div>';
   try{const isPdf=/\.pdf$/i.test(f.name)||f.type==='application/pdf';const r=isPdf?await readPdf(f):await readExcel(f);
    const an=analyze(r.aoa);const top=r.aoa.slice(0,Math.max(12,an.hi)).flat().join(' ')+' '+r.meta+' '+f.name;
@@ -769,11 +778,14 @@ function upPreview(){
  const sample=rows.slice(0,8);
  const okMin=an.map.name!=null&&an.map.qty!=null;
  let whBlock;
- if(whs.length){whBlock=`<p style="margin:4px 0">لقيت <b>${whs.length}</b> مستودع في التقرير. اختر المستودعات اللي تبغى لها جرد (كل مستودع له روابط وجرد مستقل):</p>`+
+ const single=upMode()==='each'&&whs.length<2;UP.srcName=single&&whs.length?whs[0]:'';
+ if(whs.length&&!single){whBlock=(upMode()==='each'?'<p class="neg" style="margin:4px 0">⚠ هذا الملف فيه أكثر من مستودع، فبينحفظ كل مستودع لحاله.</p>':'')+`<p style="margin:4px 0">لقيت <b>${whs.length}</b> مستودع في التقرير. اختر المستودعات اللي تبغى لها جرد (كل مستودع له روابط وجرد مستقل):</p>`+
   whs.map((w,i)=>{const n=rows.filter(r=>r.wh===w).length;const ex=exist.find(x=>x.src===w);return `<label style="display:block;margin:4px 0"><input type="checkbox" class="upw" value="${esc(w)}" ${ex||whs.length<=3?'checked':''}> <b>${esc(w)}</b> — ${n} صنف ${ex?'<span class="flag">موجود — بيتحدّث</span>':'<span class="flag" style="background:#e3f5e9;color:#127a3a">جديد</span>'}</label>`}).join('')}
- else{const cur=exist.find(x=>x.id==W)||exist[0];whBlock=`<p style="margin:4px 0">التقرير ما فيه عمود مستودع. يتحمّل على مستودع:</p>
-  <select id="upWsel" class="inp">${exist.map(x=>`<option value="${esc(x.id)}" ${cur&&x.id==cur.id?'selected':''}>${esc(x.name)} (تحديث)</option>`).join('')}<option value="new" ${exist.length?'':'selected'}>➕ مستودع جديد</option></select>
-  <input id="upWname" class="inp" placeholder="اسم المستودع" value="${exist.length?'':'المستودع الرئيسي'}" style="${exist.length?'display:none':''}">`}
+ else{const isNew=!exist.length||UPT==='new';const cur=isNew?null:(exist.find(x=>x.id==UPT)||(UP.srcName&&exist.find(x=>x.src===UP.srcName))||exist.find(x=>x.id==W)||exist[0]);
+  const wrong=cur&&UP.srcName&&norm(UP.srcName)!==norm(cur.src||cur.name);
+  whBlock=`${wrong?`<p class="neg" style="margin:4px 0">⚠ اسم المستودع داخل الملف «${esc(UP.srcName)}» يختلف عن «${esc(cur.name)}». تأكد إنك اخترت الملف الصحيح.</p>`:''}<p style="margin:4px 0">${upMode()==='each'?'هذا الملف يتحمّل على مستودع:':'⚠ التقرير ما فيه عمود مستودع. لو فيه أكثر من مستودع، حدّد عمود «المستودع» فوق، أو اختر «ملف مختلف لكل مستودع». وإلا يتحمّل كله على مستودع:'}</p>
+  <select id="upWsel" class="inp">${exist.map(x=>`<option value="${esc(x.id)}" ${cur&&x.id==cur.id?'selected':''}>${esc(x.name)} (تحديث)</option>`).join('')}<option value="new" ${isNew?'selected':''}>➕ مستودع جديد</option></select>
+  <input id="upWname" class="inp" placeholder="اسم المستودع" value="${isNew?esc(UP.srcName||(exist.length||upMode()==='each'?'':'المستودع الرئيسي')):''}" style="${isNew?'':'display:none'}">`}
  $('#upRes').innerHTML=`<hr style="border:0;border-top:1px solid var(--line);margin:14px 0">
  <div class="cards"><div class="kpi"><div class="l">الملف</div><div class="v" style="font-size:14px">${esc(UP.file)}</div></div><div class="kpi"><div class="l">البرنامج</div><div class="v" style="font-size:15px"><input id="upSoft" class="inp" style="width:100%;font-weight:bold" value="${esc(UP.software)}" placeholder="غير معروف — اكتب اسمه"></div></div><div class="kpi ${rows.length?'green':'red'}"><div class="l">أصناف مقروءة</div><div class="v">${rows.length}</div></div><div class="kpi"><div class="l">صف العناوين</div><div class="v" style="font-size:15px">${an.hi>=0?'صف '+(an.hi+1):'غير موجود'}</div></div></div>
  <h3 style="color:var(--navy);margin:10px 0 6px;font-size:15px">الأعمدة اللي تعرّفت عليها <small style="font-weight:normal;color:#555">— غيّر أي واحد لو غلط</small></h3>
@@ -802,12 +814,12 @@ function buildData(rows,whName,prev){
  items.sort((a,b)=>a[0]-b[0]||String(a[1]).localeCompare(String(b[1]),'ar')||String(a[3]).localeCompare(String(b[3]),'ar'));
  return {wh:whName,cats,items,date:new Date().toLocaleDateString('en-GB').replace(/\//g,'-'),uploaded:new Date().toISOString(),file:UP.file,software:UP.software}}
 async function upSave(){
- const b=$('#upSave');b.disabled=true;UP.software=$('#upSoft').value.trim();const msg=t=>$('#upMsg').innerHTML=t;
- try{const rows=UP.rows;const ex=SETTINGS.warehouses;let targets=[];
+ const before=SETTINGS.warehouses.slice(),wPrev=W;const b=$('#upSave');b.disabled=true;UP.software=$('#upSoft').value.trim();const msg=t=>$('#upMsg').innerHTML=t;
+ try{const rows=UP.rows;const ex=SETTINGS.warehouses=before.slice();let targets=[];
   const nextId=()=>String(Math.max(0,...ex.map(x=>+x.id||0))+1);
   if(document.querySelector('.upw')){const sel=[...document.querySelectorAll('.upw:checked')].map(i=>i.value);if(!sel.length){msg('<span class="neg">اختر مستودع واحد على الأقل</span>');b.disabled=false;return}
    sel.forEach(w=>{let x=ex.find(e=>e.src===w);if(!x){x={id:nextId(),name:w,src:w};ex.push(x)}targets.push({x,rows:rows.filter(r=>r.wh===w)})})}
-  else{const v=$('#upWsel').value;let x;if(v==='new'){const n=$('#upWname').value.trim()||'المستودع الرئيسي';x={id:nextId(),name:n,src:''};ex.push(x)}else x=ex.find(e=>e.id==v);targets.push({x,rows})}
+  else{const v=$('#upWsel').value;let x;if(v==='new'){const n=$('#upWname').value.trim();if(!n||ex.some(e=>norm(e.name)===norm(n))){msg('<span class="neg">'+(n?'فيه مستودع بنفس الاسم — اختره من القائمة':'اكتب اسم المستودع')+'</span>');b.disabled=false;return}x={id:nextId(),name:n,src:UP.srcName||''};ex.push(x)}else{x=ex.find(e=>e.id==v);if(!x.src&&UP.srcName)x.src=UP.srcName}targets.push({x,rows})}
   const saveW=W;const sum=[];
   for(const t of targets){W=t.x.id;msg('جاري حفظ '+esc(t.x.name)+'…');const cur=await ghGet('data.json');const old=cur.data;const nd=buildData(t.rows,t.x.name,old);
    const removed=old?old.items.filter(x=>!nd.items.some(y=>y[2]===x[2])).length:0,added=old?nd.items.filter(y=>!old.items.some(x=>x[2]===y[2])).length:nd.items.length,changed=old?nd.items.filter(y=>{const o=old.items.find(x=>x[2]===y[2]);return o&&Math.abs(o[5]-y[5])>1e-9}).length:0;
@@ -815,9 +827,10 @@ async function upSave(){
   W=saveW;SETTINGS.software=UP.software;if(UP.sig)SETTINGS.mappings[UP.sig]=UP.an.map;SETTINGS.updated=new Date().toISOString();
   try{SETTINGS_SHA=await ghPut('/settings.json',SETTINGS,SETTINGS_SHA,'إعدادات الجرد')}catch(e){if(e.conflict){const r=await ghGet('/settings.json');SETTINGS_SHA=await ghPut('/settings.json',{...(r.data||{}),...SETTINGS,warehouses:SETTINGS.warehouses},r.sha,'إعدادات الجرد')}else throw e}
   msg('<span style="color:#127a3a">✔ تم الحفظ</span>');
-  $('#upRes').insertAdjacentHTML('beforeend',`<div class="card" style="background:#f1fbf4"><h2>✔ تم تحديث الجرد</h2>${sum.map(x=>'<div>'+x+'</div>').join('')}<p style="font-size:13px">الخطوة التالية: افتح «التوزيع والروابط» ووزّع الأقسام على الأشخاص وأرسل لهم الروابط.</p><button class="btn" id="upGo">متابعة ←</button></div>`);
+  $('#upRes').insertAdjacentHTML('beforeend',`<div class="card" style="background:#f1fbf4"><h2>✔ تم تحديث الجرد</h2>${sum.map(x=>'<div>'+x+'</div>').join('')}<p style="font-size:13px">الخطوة التالية: افتح «التوزيع والروابط» ووزّع الأقسام على الأشخاص وأرسل لهم الروابط.</p><button class="btn" id="upGo">متابعة ←</button>${upMode()==='each'?' <button class="btn g" id="upNext">📂 رفع ملف مستودع ثاني</button>':''}</div>`);
+  if($('#upNext'))$('#upNext').onclick=()=>{UP=null;UPT=null;renderUpload();scrollTo(0,0)};
   $('#upGo').onclick=()=>{const w=targets[0].x.id;location.hash='w='+encodeURIComponent(w);location.reload()};
- }catch(e){msg('<span class="neg">تعذّر الحفظ: '+esc(e.message)+'</span>');b.disabled=false}
+ }catch(e){SETTINGS.warehouses=before;W=wPrev;msg('<span class="neg">تعذّر الحفظ: '+esc(e.message)+'</span>');b.disabled=false}
 }
 
 function dlCsv(rows,name){const csv='\ufeff'+rows.map(r=>r.map(v=>{const num=typeof v==='number';v=String(v??'');if(!num&&/^[=+\-@\t\r]/.test(v))v="'"+v;return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v}).join(',')).join('\r\n');
