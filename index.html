@@ -206,14 +206,20 @@ const TF={q:'',p:'',c:'',d:'',sort:'',dir:1};
 function whName(){const w=(SETTINGS.warehouses||[]).find(x=>x.id==W);return w?w.name:''}
 function adminInit(){
  if(!D)ATAB='upload';
+ adminHead();
+ $('#adminTabs').style.display='flex';$('#adminView').style.display='block';
+ renderAdmin();
+}
+// make a just-saved warehouse the open one, so every tab shows it without reloading the page
+async function openWh(id,data){W=id;D=data;ALL={};APPR={items:{}};APPR_SHA=null;REVS={};COSTS=null;buildCosts();
+ const c=await ghGet('config.json');CONFIG=c.data||defaultConfig();CONFIG_SHA=c.sha;history.replaceState(null,'',location.pathname+location.search+'#w='+encodeURIComponent(id));adminHead()}
+function adminHead(){
  $('#title').firstChild.textContent='جرد المخزون — '+BRAND+(whName()?' — '+whName():'');
  $('#sub').textContent=D?('صفحة المدير — '+whName()+' — رصيد النظام بتاريخ '+D.date+' — '+D.items.length+' صنف'+(D.software?' — '+D.software:'')):'صفحة المدير — ابدأ برفع تقرير المخزون';
  const ws=$('#whSel');ws.innerHTML=(SETTINGS.warehouses||[]).map(w=>`<option value="${esc(w.id)}" ${w.id==W?'selected':''}>🏬 ${esc(w.name)}</option>`).join('');ws.style.display=(SETTINGS.warehouses||[]).length>1?'':'none';
  ws.onchange=()=>{location.hash='w='+encodeURIComponent(ws.value);location.reload()};
  document.querySelectorAll('#adminTabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===ATAB));
- $('#adminTabs').style.display='flex';$('#adminView').style.display='block';
  document.querySelectorAll('#adminTabs button').forEach(b=>b.onclick=()=>{ATAB=b.dataset.t;document.querySelectorAll('#adminTabs button').forEach(x=>x.classList.toggle('on',x===b));renderAdmin()});
- renderAdmin();
 }
 let LAST_LOAD=0;
 let APPR={items:{}},APPR_SHA=null,REVS={};
@@ -864,13 +870,15 @@ async function upSave(){
   const saveW=W;const sum=[];
   for(const t of targets){W=t.x.id;msg('جاري حفظ '+esc(t.x.name)+'…');const cur=await ghGet('data.json');const old=cur.data;const nd=buildData(t.rows,t.x.name,old);
    const removed=old?old.items.filter(x=>!nd.items.some(y=>y[2]===x[2])).length:0,added=old?nd.items.filter(y=>!old.items.some(x=>x[2]===y[2])).length:nd.items.length,changed=old?nd.items.filter(y=>{const o=old.items.find(x=>x[2]===y[2]);return o&&Math.abs(o[5]-y[5])>1e-9}).length:0;
-   await ghPut('data.json',nd,cur.sha,'تقرير المخزون '+t.x.name);sum.push(`<b>${esc(t.x.name)}</b>: ${nd.items.length} صنف${old?` — تغيّرت كمية ${changed}، جديد ${added}، اختفى من التقرير ${removed}${removed?' (جردها محفوظ لكن ما يظهر إلا إذا رجعت في تقرير لاحق)':''}`:''}`)}
+   await ghPut('data.json',nd,cur.sha,'تقرير المخزون '+t.x.name);t.nd=nd;sum.push(`<b>${esc(t.x.name)}</b>: ${nd.items.length} صنف${old?` — تغيّرت كمية ${changed}، جديد ${added}، اختفى من التقرير ${removed}${removed?' (جردها محفوظ لكن ما يظهر إلا إذا رجعت في تقرير لاحق)':''}`:''}`)}
   W=saveW;SETTINGS.software=UP.software;if(UP.sig)SETTINGS.mappings[UP.sig]=UP.an.map;SETTINGS.updated=new Date().toISOString();
   try{SETTINGS_SHA=await ghPut('/settings.json',SETTINGS,SETTINGS_SHA,'إعدادات الجرد')}catch(e){if(e.conflict){const r=await ghGet('/settings.json');SETTINGS_SHA=await ghPut('/settings.json',{...(r.data||{}),...SETTINGS,warehouses:SETTINGS.warehouses},r.sha,'إعدادات الجرد')}else throw e}
+  let opened=true;try{await openWh(targets[0].x.id,targets[0].nd)}catch(e){opened=false}
   msg('<span style="color:#127a3a">✔ تم الحفظ</span>');
-  $('#upRes').insertAdjacentHTML('beforeend',`<div class="card" style="background:#f1fbf4"><h2>✔ تم تحديث الجرد</h2>${sum.map(x=>'<div>'+x+'</div>').join('')}<p style="font-size:13px">الخطوة التالية: افتح «التوزيع والروابط» ووزّع الأقسام على الأشخاص وأرسل لهم الروابط.</p><button class="btn" id="upGo">متابعة ←</button>${upMode()==='each'?' <button class="btn g" id="upNext">📂 رفع ملف مستودع ثاني</button>':''}</div>`);
+  $('#upRes').insertAdjacentHTML('beforeend',`<div class="card" style="background:#f1fbf4"><h2>✔ تم تحديث الجرد</h2>${sum.map(x=>'<div>'+x+'</div>').join('')}<p style="font-size:13px">الخطوة التالية: افتح «التوزيع والروابط» ووزّع الأقسام على الأشخاص وأرسل لهم الروابط.</p><button class="btn" id="upGo" style="font-size:16px;padding:11px 18px">متابعة للتوزيع والروابط ←</button>${upMode()==='each'?' <button class="btn g" id="upNext">📂 رفع ملف مستودع ثاني</button>':''}</div>`);
   if($('#upNext'))$('#upNext').onclick=()=>{UP=null;UPT=null;renderUpload();scrollTo(0,0)};
-  $('#upGo').onclick=()=>{const w=targets[0].x.id;location.hash='w='+encodeURIComponent(w);location.reload()};
+  $('#upGo').onclick=()=>{if(opened){document.querySelector('#adminTabs [data-t=assign]').click();scrollTo(0,0)}else{location.hash='w='+encodeURIComponent(targets[0].x.id);location.reload()}};
+  $('#upGo').closest('.card').scrollIntoView({block:'center'});
  }catch(e){SETTINGS.warehouses=before;W=wPrev;msg('<span class="neg">تعذّر الحفظ: '+esc(e.message)+'</span>');b.disabled=false}
 }
 
