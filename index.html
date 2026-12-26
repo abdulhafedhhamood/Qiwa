@@ -667,7 +667,10 @@ function toNum(v){if(typeof v==='number')return isFinite(v)?v:null;let t=String(
 const SOFT=[[/digital ?pro|ديجيتال ?برو|ديجتال ?برو|رصيد المخزن بسعر (التكلفة|البيع)/i,'DigitalPro'],[/odoo|أودو|اودو/i,'Odoo'],[/qoyod|قيود/i,'Qoyod (قيود)'],[/daftra|دفتره|دفترة/i,'Daftra (دفترة)'],[/rewaa|رواء/i,'Rewaa (رواء)'],[/wafeq|وافق/i,'Wafeq (وافق)'],[/zoho/i,'Zoho'],[/quickbooks/i,'QuickBooks'],[/\bsap\b/i,'SAP'],[/dynamics/i,'Microsoft Dynamics'],[/onyx|أونكس|اونكس/i,'Onyx (أونكس)'],[/الأمين|الامين|al ?ameen/i,'الأمين'],[/foodics|فودكس/i,'Foodics'],[/erpnext/i,'ERPNext'],[/sage/i,'Sage'],[/tally/i,'Tally'],[/الراصد|al ?rased/i,'الراصد'],[/ميزان|mezan/i,'ميزان'],[/edara|برنامج إدارة/i,'Edara'],[/smacc|سماك/i,'SMACC (سماك)'],[/aljazeera|الجزيرة/i,'الجزيرة'],[/qbs|quantum/i,'Quantum'],[/excel/i,'Excel']];
 function detectSoftware(text){for(const[re,n]of SOFT)if(re.test(text))return n;return ''}
 function loadScript(src,test){return test()?Promise.resolve():new Promise((ok,no)=>{const s=document.createElement('script');s.src=src;s.onload=()=>{let n=0;const w=()=>{if(test())ok();else if(++n>100)no(new Error('مكتبة القراءة لم تعمل'));else setTimeout(w,50)};w()};s.onerror=()=>no(new Error('تعذّر تحميل مكتبة القراءة — تأكد من الإنترنت'));document.head.appendChild(s)})}
-async function readExcel(file){const buf=await file.arrayBuffer();
+async function readExcel(file){let buf=await file.arrayBuffer();
+ // CSV and other text files: Arabic is either UTF-8 or Windows-1256, so decode it here instead of letting the library guess
+ const h=new Uint8Array(buf.slice(0,2)),bin=(h[0]===0x50&&h[1]===0x4B)||(h[0]===0xD0&&h[1]===0xCF)||h[0]===0xFF||h[0]===0xFE||h[0]===0x09;
+ if(!bin){let t;try{t=new TextDecoder('utf-8',{fatal:true}).decode(buf)}catch(e){t=new TextDecoder('windows-1256').decode(buf)}buf=new TextEncoder().encode('\ufeff'+t).buffer}
  const res=await new Promise((ok,no)=>{const w=new Worker('vendor/xlsx-worker.js');const t=setTimeout(()=>{w.terminate();no(new Error('الملف أخذ وقت طويل — صدّره من جديد وجرّب'))},90000);const end=()=>{clearTimeout(t);w.terminate()};
   w.onmessage=e=>{end();e.data.error?no(new Error(e.data.error)):ok(e.data)};w.onerror=()=>{end();no(new Error('مكتبة القراءة لم تعمل — تأكد من الإنترنت'))};w.postMessage(buf,[buf])});
  const L=res.sheets.filter(x=>x.aoa.length>1);if(!L.length)throw new Error('الملف فاضي');
