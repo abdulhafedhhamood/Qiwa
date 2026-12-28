@@ -245,7 +245,15 @@ const expOk=()=>{if(LOAD_ERR)toast('الجرد ناقص بسبب الاتصال 
 // a count file that no listed person points to is never ignored: it joins the stopped people
 async function adoptOrphans(){try{const l=await ghList('counts'),used=new Set(people().map((p,i)=>{const x=srcOf(p,i);return x.w==W?String(x.p):''}));
  for(const f of l){const m=/^p(\d+)\.json$/.exec(f.name);if(!m||used.has(m[1])||f.size<150)continue;const d=(await ghGet('counts/'+f.name)).data;if(d&&Object.values(d.items||{}).some(hasQ)){fixSrc();(CONFIG.former=CONFIG.former||[]).push({name:d.name||'',src:{w:String(W),p:+m[1]}})}}}catch(e){LOAD_ERR=true}}
-async function loadAll(){LAST_LOAD=Date.now();ALL={};LOAD_ERR=false;await adoptOrphans();await Promise.all(people().map((_,i)=>i+1).map(async n=>{try{ALL[n]=(await ghGet(cpath(n-1))).data||{items:{}}}catch(e){ALL[n]={items:{},err:1};LOAD_ERR=true}}).concat([(async()=>{try{const r=await ghGet('reviews/approvals.json');APPR=r.data||{items:{}};APPR.items=APPR.items||{};APPR_SHA=r.sha}catch(e){LOAD_ERR=true}})()]))}
+// Loads into a new object and swaps it in at the end, so no screen ever shows a half-loaded count.
+// quiet (automatic refresh): on a connection error the numbers on screen stay, and the error is thrown.
+const whoKey=()=>W+'|'+people().map((p,i)=>{const x=srcOf(p,i);return x.w+':'+x.p}).join();
+async function loadAll(quiet){const prevErr=LOAD_ERR,full=Object.keys(ALL).length>0;
+ for(let t=0;;t++){LOAD_ERR=false;await adoptOrphans();const key=whoKey(),A={};let ap=null;
+  await Promise.all(people().map((_,i)=>i+1).map(async n=>{try{A[n]=(await ghGet(cpath(n-1))).data||{items:{}}}catch(e){A[n]={items:{},err:1};LOAD_ERR=true}}).concat([(async()=>{try{ap=await ghGet('reviews/approvals.json')}catch(e){LOAD_ERR=true}})()]));
+  if(whoKey()!==key&&t<3)continue; // the people or the warehouse changed meanwhile
+  if(quiet&&LOAD_ERR&&full){LOAD_ERR=prevErr;throw new Error('offline')}
+  ALL=A;if(ap){APPR=ap.data||{items:{}};APPR.items=APPR.items||{};APPR_SHA=ap.sha}LAST_LOAD=Date.now();AUTO_NEXT=LAST_LOAD+AUTO_MS;return}}
 async function loadReviews(){REVS={};await Promise.all([1,2,3].map(async n=>{try{REVS[n]=(await ghGet(`reviews/r${n}.json`)).data||{items:{}}}catch(e){REVS[n]={items:{},err:1}}}))}
 function renderAdmin(){if(ATAB==='upload')return renderUpload();if(!D){$('#adminView').innerHTML='<div class="card"><h2>ما فيه بيانات بعد</h2><p>ارفع تقرير المخزون من تبويب «📄 رفع التقرير» أولاً.</p></div>';return}if(ATAB==='assign')renderAssign();else if(ATAB==='points')renderPoints();else if(ATAB==='costs')renderCosts();else if(ATAB==='approve')renderApprove();else renderTrack()}
 async function countIn(i){const d=(await ghGet(cpath(i))).data;return d?Object.values(d.items||{}).filter(hasQ).length:0}
@@ -302,7 +310,7 @@ async function saveConfig(){
 function renderTrackFromCache(){renderTrack(true)}
 async function renderTrack(cached){
  if(cached!==true){$('#adminView').innerHTML='<div class="empty">جاري تحميل الجرد من GitHub…</div>';setSync('wait','جاري التحميل…');
- await loadAll();setSync('ok','محدّث ✓');}
+ await loadAll();if(ATAB!=='track')return;setSync('ok','محدّث ✓');}
  const cm=countedMap(),PP=people(),nA=CONFIG.persons.length,hb=hasBatch();
  const rows=D.items.map(it=>{const e=cm[it[2]]||null,by={};if(e)e.parts.forEach(x=>by[x.n]=x);return {it,e,by,d:e?+(+e.q-it[5]).toFixed(6):null}});
  const cnt=rows.filter(r=>r.e),multi=cnt.filter(r=>r.e.parts.length>1).length,dif=cnt.filter(r=>Math.abs(r.d)>1e-9).length,pct=rows.length?Math.round(cnt.length*100/rows.length):0;
@@ -312,7 +320,7 @@ async function renderTrack(cached){
  PP.forEach((p,i)=>{const n=i+1,its=(ALL[n]||{}).items||{};let done=0,last='';for(const c in its)if(hasQ(its[c])){done++;if((its[c].t||'')>last)last=its[c].t}
   h+=`<tr><td class="c"><span class="pill" style="background:${colr(n)}">${n}</span></td><td>${esc(pName(p,i))}${i>=nA?' <small style="color:#9c6500">(موقوف — جرده محسوب)</small>':''}${(ALL[n]||{}).err?' <span class="neg">(تعذّر التحميل)</span>':''}</td><td class="c"><b>${done}</b></td><td class="c" style="font-size:12px">${last?new Date(last).toLocaleString('en-GB'):'—'}</td></tr>`});
  const cats=[...new Set(rows.map(r=>r.it[0]))].sort((a,b)=>a-b);
- h+=`</table></div><div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn o" id="reload">↻ تحديث</button><button class="btn g" id="expAll">⬇ تصدير كل الجرد (Excel)</button></div></div>
+ h+=`</table></div><div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn o" id="reload">↻ تحديث</button><button class="btn g" id="expAll">⬇ تصدير كل الجرد (Excel)</button><span id="cAuto" style="align-self:center;font-size:12px;background:#e8f5ec;color:#127a3a;border-radius:6px;padding:4px 9px"></span></div></div>
  <div class="card"><h2>الجرد المجمّع (<span id="tcount"></span>)</h2><p style="font-size:13px;color:#555;margin:0 0 8px">الفعلي المجمّع = مجموع جرد كل الأشخاص للصنف.</p>
  <div class="tfilters" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
   <input type="search" id="tq" class="inp" style="flex:1;min-width:200px" placeholder="ابحث برقم الصنف أو اسمه أو الدفعة أو الملاحظة…" value="${esc(TF.q)}">
@@ -346,7 +354,7 @@ async function renderTrack(cached){
  $('#tc').onchange=()=>{TF.c=$('#tc').value;draw()};
  $('#td').onchange=()=>{TF.d=$('#td').value;draw()};
  $('#tclear').onclick=()=>{TF.q='';TF.p='';TF.c='';TF.d='';TF.sort='';TF.dir=1;renderTrackFromCache()};
- warnLoad();draw();$('#reload').onclick=renderTrack;
+ warnLoad();draw();updAuto();$('#reload').onclick=renderTrack;
  $('#expAll').onclick=()=>{if(!expOk())return;const out=[['التصنيف','رقم الصنف','اسم الصنف',...(hb?['رقم الدفعة','اللون / المقاس']:[]),'الوحدة','الكمية بالنظام',...PP.map((p,i)=>'جرد '+pName(p,i)),'الفعلي المجمّع','الفرق','الحالة','ملاحظات','آخر إدخال']];
   rows.forEach(r=>{const x=r.it,e=r.e;out.push([D.cats[x[0]],DC(x[2]),x[11]||x[3],...(hb?[x[9]||'',x[10]||'']:[]),x[4],x[5],...PP.map((_,i)=>r.by[i+1]?r.by[i+1].q:''),e?+e.q:'',e?r.d:'',state(r)[0]+(e&&e.fixed?' (مصحّح بالمراجعة)':''),e?e.note:'',e&&e.t?new Date(e.t).toLocaleString('en-GB'):''])});
   dlCsv(out,'جرد_'+(D.wh||'').replace(/\s+/g,'_')+'_'+new Date().toISOString().slice(0,10)+'.csv')};
@@ -392,8 +400,8 @@ const today=()=>new Date().toISOString().slice(0,10);
 
 // ================= نقاط الجرد =================
 const PF={q:'',show:'counted',p:''};
-async function renderPoints(){
- $('#adminView').innerHTML='<div class="empty">جاري التحميل…</div>';
+async function renderPoints(silent){
+ if(!silent)$('#adminView').innerHTML='<div class="empty">جاري التحميل…</div>';
  await ensureCounts();if(ATAB!=='points')return;
  const cm=countedMap();
  const all=D.items.map(x=>({x,c:cm[x[2]]||null}));
@@ -401,12 +409,12 @@ async function renderPoints(){
  $('#adminView').innerHTML=`<div class="card"><h2>نقاط الجرد — ${esc(D.wh||'')}</h2>
  <p style="font-size:13px;color:#555;margin:0 0 8px">عمود <b>كمية الجرد</b> يتعبّى تلقائياً من مجموع جرد كل الأشخاص (ومن التصحيحات المعتمدة). صدّر الملف وأدخله في برنامج المخزون${D.software?' ('+esc(D.software)+')':''}.</p>
  <div class="cards"><div class="kpi"><div class="l">أصناف المستودع</div><div class="v">${D.items.length}</div></div><div class="kpi green"><div class="l">فيها كمية جرد</div><div class="v">${nC}</div></div><div class="kpi"><div class="l">باقي</div><div class="v">${D.items.length-nC}</div></div></div>
- <div style="display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 10px"><button class="btn g" id="npExpC">⬇ تصدير نقطة الجرد — المجرود فقط</button><button class="btn o" id="npExpA">⬇ تصدير — كل الأصناف</button><button class="btn o" id="npRe">↻ تحديث</button></div>
+ <div style="display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 10px"><button class="btn g" id="npExpC">⬇ تصدير نقطة الجرد — المجرود فقط</button><button class="btn o" id="npExpA">⬇ تصدير — كل الأصناف</button><button class="btn o" id="npRe">↻ تحديث</button><span id="cAuto" style="align-self:center;font-size:12px;background:#e8f5ec;color:#127a3a;border-radius:6px;padding:4px 9px"></span></div>
  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px"><input type="search" id="npq" class="inp" style="flex:1;min-width:200px" placeholder="ابحث برقم الصنف أو اسمه…" value="${esc(PF.q)}">
  <select id="nps" class="inp"><option value="counted">المجرود فقط</option><option value="all">كل الأصناف</option><option value="todo">لم يُجرد</option><option value="diff">فيها فرق</option></select>
  <select id="npp" class="inp"><option value="">كل الأشخاص</option>${people().map((p,i)=>`<option value="${i+1}">${i+1}. ${esc(pName(p,i))}</option>`).join('')}</select></div>
  <div style="overflow:auto;max-height:62vh"><table id="nptbl"></table></div></div>`;
- warnLoad();$('#nps').value=PF.show;$('#npp').value=PF.p;
+ warnLoad();updAuto();$('#nps').value=PF.show;$('#npp').value=PF.p;
  const draw=()=>{const terms=norm(PF.q.trim()).split(/\s+/).filter(Boolean);
   const l=all.filter(r=>{if(PF.show==='counted'&&!r.c)return false;if(PF.show==='todo'&&r.c)return false;if(PF.show==='diff'&&!(r.c&&Math.abs(+r.c.q-r.x[5])>1e-9))return false;if(PF.p&&!(r.c&&r.c.parts.some(y=>y.n==PF.p)))return false;if(terms.length){const k=norm(r.x[2]+' '+r.x[3]);if(!terms.every(t=>k.includes(t)))return false}return true});
   const lim=l.slice(0,1500);
@@ -431,7 +439,6 @@ async function renderCosts(silent){
  const upl='<div style="font-size:12px;color:#555">التكاليف تنقرأ تلقائياً من آخر تقرير مخزون مرفوع.</div>';
  await ensureCounts();if(COSTS===null)await loadCosts();
  if(ATAB!=='costs')return;
- AUTO_NEXT=Date.now()+AUTO_MS;
  if(!COSTS){$('#adminView').innerHTML=`<div class="card"><h2>التكاليف والفروقات</h2><p>التقرير المرفوع ما فيه عمود تكلفة. ارفع تقرير مخزون فيه «التكلفة» أو «متوسط التكلفة» من تبويب «📄 رفع التقرير»، وتنحسب كل الأرقام.</p></div>`;return}
  const site={};D.items.forEach(x=>site[x[2]]=x);const cm=countedMap();
  const R=[];for(const c in cm){const it=site[c];if(!it)continue;const e=cm[c],q=+e.q,s0=it[5],d=q-s0,k=COSTS.items[c],cost=k?k.c:null;
@@ -494,15 +501,26 @@ async function renderCosts(silent){
 const AUTO_MS=60000;let AUTO_NEXT=0,AUTO_BUSY=false,AUTO_N=0;
 function updAuto(){const e=$('#cAuto');if(!e)return;const sec=Math.max(0,Math.ceil((AUTO_NEXT-Date.now())/1000));
  e.textContent=AUTO_BUSY?'⏳ جاري التحديث…':`🔄 تحديث تلقائي كل دقيقة — آخر تحديث ${new Date(LAST_LOAD).toLocaleTimeString('en-GB')} — التالي بعد ${sec} ث`}
+// tabs that follow the count by themselves, once a minute while the page is visible
+const LIVE={track:()=>renderTrack(true),points:()=>renderPoints(true),costs:()=>renderCosts(true)};
+let LAST_ACT=0;['pointerdown','keydown','input','change'].forEach(t=>document.addEventListener(t,()=>{LAST_ACT=Date.now()},true));
+// redraw without the manager losing the place, the filters or what is being typed
+async function redrawLive(){const sc=['#tbl','#nptbl','#ctbl'].map(q=>[q,$(q)&&$(q).parentElement]).filter(x=>x[1]).map(([q,e])=>[q,e.scrollTop,e.scrollLeft]),y=scrollY;
+ if($('#tq'))TF.q=$('#tq').value;if($('#npq'))PF.q=$('#npq').value;if($('#cq'))CF.q=$('#cq').value;
+ const a=document.activeElement,id=a&&a.id;let ss=null,se=null;try{ss=a.selectionStart;se=a.selectionEnd}catch(e){}
+ await LIVE[ATAB]();
+ sc.forEach(([q,t,l])=>{const e=$(q);if(e){e.parentElement.scrollTop=t;e.parentElement.scrollLeft=l}});
+ if(id&&document.getElementById(id)&&document.activeElement.id!==id){const e=document.getElementById(id);e.focus({preventScroll:true});try{if(ss!=null)e.setSelectionRange(ss,se)}catch(_){}}scrollTo(0,y)}
 async function autoRefresh(force){
- if(AUTO_BUSY||ATAB!=='costs'||!K||!D)return;if(!force&&(document.hidden||Date.now()<AUTO_NEXT))return;
- const a=document.activeElement;if(!force&&a&&a.tagName==='SELECT')return;
+ const tab=ATAB;if(AUTO_BUSY||!LIVE[tab]||!K||!D||!CONFIG)return;if(!force&&(document.hidden||Date.now()<AUTO_NEXT))return;
+ const a=document.activeElement;if(!force&&a&&/^(SELECT|INPUT)$/.test(a.tagName)&&Date.now()-LAST_ACT<6000)return; // busy choosing or typing: a few seconds later
  AUTO_BUSY=true;updAuto();
- try{await loadAll();if(force||++AUTO_N%5===0)await loadCosts();if(ATAB==='costs')await renderCosts(true);setSync('ok','محدّث ✓')}
- catch(e){setSync('err','تعذّر التحديث');AUTO_NEXT=Date.now()+AUTO_MS}
+ try{if(!cfgDirty){const w=W,k=whoKey(),c=await ghGet('config.json');if(c.data&&W===w&&whoKey()===k&&!cfgDirty&&ATAB===tab){CONFIG=c.data;CONFIG_SHA=c.sha}} // people added from another device
+  await loadAll(true);if(tab==='costs')await loadCosts();if(ATAB===tab&&$('#cAuto')){await redrawLive();setSync('ok','محدّث ✓')}}
+ catch(e){if(ATAB===tab)setSync('err','تعذّر التحديث — الأرقام من آخر تحديث');AUTO_NEXT=Date.now()+AUTO_MS}
  finally{AUTO_BUSY=false;updAuto()}}
-setInterval(()=>{if(ATAB!=='costs'||!D)return;updAuto();autoRefresh(false)},1000);
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&ATAB==='costs'&&Date.now()-LAST_LOAD>AUTO_MS)autoRefresh(true)});
+setInterval(()=>{if(!LIVE[ATAB]||!D)return;updAuto();autoRefresh(false)},1000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&LIVE[ATAB]&&Date.now()-LAST_LOAD>AUTO_MS)autoRefresh(false)});
 
 // ================= REVIEWER PAGE =================
 let MYREV={items:{}},MYREV_SHA=null,rvDirty=false,rvSaving=false,rvT=null;
