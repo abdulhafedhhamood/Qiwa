@@ -90,6 +90,9 @@ td.c{text-align:center}
 .batch{display:inline-block;background:#e8b923;color:#1b2540;font-weight:bold;border-radius:6px;padding:2px 8px;font-size:15px}
 .oth{display:inline-block;margin-right:8px;font-size:12px;color:#6b4a00;background:#fff3d6;border-radius:4px;padding:1px 7px}
 .st{display:inline-block;border-radius:6px;padding:2px 9px;font-size:12px;font-weight:bold;white-space:nowrap}
+#holdView{display:none;padding:26px 14px;max-width:560px;margin:auto;text-align:center}
+body.held #holdView{display:block}body.held #workerBar,body.held #workerView,body.held #menuBtn{display:none!important}
+.hbox{background:#fff;border-radius:16px;border:3px solid;padding:30px 18px}.hbox .ic{font-size:60px;line-height:1.1}.hbox h2{font-size:25px;margin:12px 0 8px}.hbox p{font-size:16px;margin:8px 0}
 </style>
 </head>
 <body>
@@ -116,6 +119,7 @@ td.c{text-align:center}
  <nav id="nav"></nav>
  <main id="main"></main>
 </div>
+<div id="holdView"></div>
 <div id="adminView" style="display:none;padding:10px 14px 60px"></div>
 <div id="setupView" style="display:none;padding:14px;max-width:640px;margin:auto"></div>
 <div class="toast" id="toast"></div>
@@ -129,7 +133,7 @@ const norm=s=>String(s).replace(/[إأآ]/g,'ا').replace(/ة/g,'ه').replace(/�
 const normNum=v=>String(v).replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[۰-۹]/g,d=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/[٫,،]/g,'.').replace(/[^\d.\-]/g,'').replace(/(?!^)-/g,'');
 const fmt=n=>(Math.round(n*1000)/1000).toLocaleString('en-US');
 function toast(t){const e=$('#toast');e.textContent=t;e.classList.add('show');clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove('show'),2200)}
-function setSync(cls,t){const e=$('#sync');e.className='sync '+cls;e.textContent=t}
+function setSync(cls,t){const e=$('#sync');e.className='sync '+cls;e.textContent=t;if($('#hSave'))holdSave()}
 
 // ---------- params / token ----------
 const H=new URLSearchParams(location.hash.slice(1));
@@ -232,6 +236,7 @@ async function openWh(id,data){W=id;D=data;D.wh=whName()||D.wh;ALL={};APPR={item
 function adminHead(){
  $('#title').firstChild.textContent='جرد المخزون — '+BRAND+(whName()?' — '+whName():'');
  $('#sub').textContent=D?('صفحة المدير — '+whName()+' — رصيد النظام بتاريخ '+D.date+' — '+D.items.length+' صنف'+(D.software?' — '+D.software:'')):'صفحة المدير — ابدأ برفع تقرير المخزون';
+ const sn=D&&stNow();if(sn){const x=document.createElement('b');x.id='stChip';x.textContent=' '+ST[sn.s].i+' '+ST[sn.s].t;x.style.cssText='background:'+ST[sn.s].b+';color:'+ST[sn.s].c+';border-radius:5px;padding:1px 7px;margin-right:6px';$('#sub').appendChild(x)}
  const ws=$('#whSel');ws.innerHTML=(SETTINGS.warehouses||[]).map(w=>`<option value="${esc(w.id)}" ${w.id==W?'selected':''}>🏬 ${esc(w.name)}</option>`).join('');ws.style.display=(SETTINGS.warehouses||[]).length>1?'':'none';
  ws.onchange=()=>{location.hash='w='+encodeURIComponent(ws.value);location.reload()};
  document.querySelectorAll('#adminTabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===ATAB));
@@ -260,12 +265,29 @@ async function countIn(i){const d=(await ghGet(cpath(i))).data;return d?Object.v
 async function newPerson(){fixSrc();const used=new Set(people().filter(p=>p.src.w==W).map(p=>p.src.p));const l=await ghList('counts');l.forEach(f=>{const m=/^p(\d+)\.json$/.exec(f.name);if(m&&f.size>=150)used.add(+m[1])});let n=1;while(used.has(n))n++;return {name:'',cats:allCats(),src:{w:String(W),p:n}}}
 // stop a person: the count stays in its file and stays in the sum; someone who never counted is simply removed
 async function stopPerson(i){fixSrc();const n=await countIn(i),p=CONFIG.persons.splice(i,1)[0];if(n)(CONFIG.former=CONFIG.former||[]).push(p);return n}
-async function peopleChange(fn){if(peopleChange.b)return;peopleChange.b=true;setSync('wait','جاري الحفظ…');const old=JSON.stringify(CONFIG);
- try{const t=await fn();await putConfig('تعديل الأشخاص');cfgDirty=false;ALL={};setSync('ok','محفوظ ✓');toast(t)}catch(e){CONFIG=JSON.parse(old);setSync('err','لم يُحفظ');toast('تعذّر الحفظ — ما تغيّر شيء. حاول مرة ثانية')}
+// work on the newest saved list; if another device changed the people, show it instead of acting on the old one
+async function syncConfig(){if(cfgDirty||!CONFIG_SHA)return false;const k=whoKey(),c=await ghGet('config.json');if(!c.data)return false;CONFIG=c.data;CONFIG_SHA=c.sha;return whoKey()!==k}
+// ---- count status of this warehouse: none = open, paused = stopped for now, done = finished
+const ST={paused:{t:'الجرد موقوف مؤقتًا',i:'⏸',c:'#9c6500',b:'#fff7e0'},done:{t:'تم الانتهاء من الجرد',i:'✅',c:'#127a3a',b:'#eaf8ef'}};
+const stNow=()=>CONFIG&&CONFIG.status&&ST[CONFIG.status.s]?CONFIG.status:null;
+function statusCard(){const n=stNow(),x=n&&ST[n.s];return `<div class="card" id="stCard" style="${x?`border:2px solid ${x.c};background:${x.b}`:''}"><h2 style="${x?'color:'+x.c:''}">${x?x.i+' '+x.t:'🟢 الجرد مفتوح'} — ${esc(whName())}</h2>
+ <p style="font-size:14px;margin:0 0 10px">${!x?'الأشخاص يقدرون يجردون الآن.':n.s==='paused'?'يظهر للأشخاص «الجرد موقوف مؤقتًا» وما يقدرون يدخلون كميات.':'يظهر للأشخاص «تم الانتهاء من الجرد» وما يقدرون يدخلون كميات.'}${x?` منذ ${new Date(n.t).toLocaleString('en-GB',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}.`:''} هذا يخص <b>${esc(whName())}</b> فقط، وكل الجرد محفوظ.</p>
+ <div style="display:flex;gap:8px;flex-wrap:wrap">${x?`<button class="btn" data-st="" style="background:#127a3a;border-color:#127a3a;color:#fff">▶ ${n.s==='paused'?'استئناف الجرد':'إعادة فتح الجرد'}</button>`:'<button class="btn o" data-st="paused" style="color:#9c6500;border-color:#9c6500">⏸ إيقاف مؤقت</button>'}${n&&n.s==='done'?'':'<button class="btn o" data-st="done" style="color:#127a3a;border-color:#127a3a">✅ إنهاء الجرد وإعلان اكتماله</button>'}</div><div id="stAsk"></div></div>`}
+function bindStatus(){document.querySelectorAll('[data-st]').forEach(b=>b.onclick=async()=>{const v=b.dataset.st;if(v!=='done'){setStatus(v);return}
+  const box=$('#stAsk');box.innerHTML='<p style="font-size:14px">جاري حساب الباقي…</p>';await loadAll();if(!$('#stAsk'))return;const m=rawCountedMap(),left=D.items.filter(x=>!m[x[2]]).length;
+  $('#stAsk').innerHTML=`<div style="border-top:1px solid var(--line);margin-top:10px;padding-top:10px"><p style="margin:0 0 8px">${LOAD_ERR?'<span class="neg">تعذّر حساب الباقي بسبب الاتصال.</span>':left?`<span class="neg">⚠ باقي <b>${left}</b> من ${D.items.length} ما انجردت.</span>`:'كل الأصناف مجرودة ✔'} متأكد من إنهاء جرد <b>${esc(whName())}</b>؟ تقدر تعيد فتحه لاحقًا.</p><button class="btn" id="stYes" style="background:#127a3a;border-color:#127a3a;color:#fff">نعم، أنهِ الجرد</button> <button class="btn o" id="stNo">إلغاء</button></div>`;
+  $('#stNo').onclick=()=>{$('#stAsk').innerHTML=''};$('#stYes').onclick=()=>setStatus('done')})}
+let ST_EDIT=false;
+async function setStatus(v){if(peopleChange.b)return;peopleChange.b=true;document.querySelectorAll('[data-st],#stYes').forEach(b=>b.disabled=true);setSync('wait','جاري الحفظ…');let old=null,ok=false;
+ try{await syncConfig();old=CONFIG.status;if(v)CONFIG.status={s:v,t:new Date().toISOString()};else delete CONFIG.status;ST_EDIT=true;await putConfig(v?ST[v].t:'استئناف الجرد');ok=true;cfgDirty=false;ALL={}}
+ catch(e){if(old)CONFIG.status=old;else delete CONFIG.status}
+ ST_EDIT=false;peopleChange.b=false;adminHead();if(ATAB==='assign')renderAssign();if(ok){setSync('ok','محفوظ ✓');toast(v==='done'?'تم إنهاء الجرد':v?'تم الإيقاف المؤقت':'الجرد مفتوح الآن')}else{setSync('err','لم يُحفظ');toast('تعذّر الحفظ — حالة الجرد ما تغيّرت. حاول مرة ثانية')}}
+async function peopleChange(fn){if(peopleChange.b)return;peopleChange.b=true;setSync('wait','جاري الحفظ…');let old=JSON.stringify(CONFIG);
+ try{if(await syncConfig()){ALL={};peopleChange.b=false;setSync('ok','محدّث ✓');toast('قائمة الأشخاص تغيّرت من جهاز ثاني — راجعها وأعد المحاولة');if(ATAB==='assign')renderAssign();return}old=JSON.stringify(CONFIG);const t=await fn();await putConfig('تعديل الأشخاص');cfgDirty=false;ALL={};setSync('ok','محفوظ ✓');toast(t)}catch(e){CONFIG=JSON.parse(old);setSync('err','لم يُحفظ');toast('تعذّر الحفظ — ما تغيّر شيء. حاول مرة ثانية')}
  peopleChange.b=false;if(ATAB==='assign')renderAssign()}
 function renderAssign(){
  const N=D.items.length,F=CONFIG.former||[];
- let h=`<div class="card"><h2>الأشخاص (${CONFIG.persons.length}) <span style="font-size:13px;font-weight:normal;margin-right:10px">عدد الأشخاص: <input type="number" id="pcount" min="1" max="20" value="${CONFIG.persons.length}" class="inp" style="width:70px;padding:4px"> <button class="btn o" id="pcountGo" style="padding:4px 10px">تطبيق</button></span></h2>
+ let h=statusCard()+`<div class="card"><h2>الأشخاص (${CONFIG.persons.length}) <span style="font-size:13px;font-weight:normal;margin-right:10px">عدد الأشخاص: <input type="number" id="pcount" min="1" max="20" value="${CONFIG.persons.length}" class="inp" style="width:70px;padding:4px"> <button class="btn o" id="pcountGo" style="padding:4px 10px">تطبيق</button></span></h2>
  <p style="font-size:14px;margin:0 0 10px;background:#f1fbf4;border-radius:8px;padding:8px 10px">كل شخص يجرد <b>كل أصناف</b> ${esc(whName())} (${N} سطر)، ويكتب العدد اللي شافه هو فقط. <b>الفعلي = مجموع جرد كل الأشخاص</b>. مثال: 10 + 15 + 15 = 40.</p><div class="persons">`;
  CONFIG.persons.forEach((p,i)=>{h+=`<div class="pc" style="border-color:${colr(i+1)}"><div class="hd"><span class="num" style="background:${colr(i+1)}">${i+1}</span><input class="inp pname" data-i="${i}" placeholder="اسم الشخص ${i+1}" value="${esc(p.name)}"></div>
   <div class="acts"><button class="btn w" data-wa="${i+1}">إرسال واتساب</button><button class="btn o" data-cp="${i+1}">نسخ الرابط</button>${CONFIG.persons.length>1?`<button class="btn o pstop" data-i="${i}" style="color:#c00000;border-color:#c00000">إيقاف</button>`:''}</div></div>`});
@@ -284,7 +306,7 @@ function renderAssign(){
   const msg=`السلام عليكم ${r.name||''}\nهذا رابط مراجعة جرد ${whName()} (${BRAND}) الخاص فيك:\n${rlink(n)}\nراجع كل صنف مجرود: ✓ إذا الكمية صحيحة، أو «مراجعة» واكتب الكمية الصحيحة. الحفظ تلقائي.`;
   const u='https://wa.me/?text='+encodeURIComponent(msg);if(w)w.location=u;else location.href=u});
  document.querySelectorAll('.pname').forEach(e=>e.oninput=()=>{CONFIG.persons[+e.dataset.i].name=e.value;cfgDirty=true});
- $('#saveCfg').onclick=saveConfig;
+ $('#saveCfg').onclick=saveConfig;bindStatus();
  $('#pcountGo').onclick=()=>{const n=Math.max(1,Math.min(20,Math.floor(+$('#pcount').value)||1)),was=CONFIG.persons.length;if(n===was)return;
   peopleChange(async()=>{fixSrc();let kept=0,back=0;while(CONFIG.persons.length>n)if(await stopPerson(CONFIG.persons.length-1))kept++;
    while(CONFIG.persons.length<n){if((CONFIG.former||[]).length){CONFIG.persons.push({...CONFIG.former.pop(),cats:allCats()});back++}else CONFIG.persons.push(await newPerson())}
@@ -300,7 +322,7 @@ let cfgDirty=false;
 // if another tab saved meanwhile, nobody it listed may be dropped: they are kept as stopped people
 async function putConfig(msg){CONFIG.updated=new Date().toISOString();CONFIG.persons.forEach(p=>{p.cats=allCats()});reviewers();
  for(let t=0;;t++){try{CONFIG_SHA=await ghPut('config.json',CONFIG,CONFIG_SHA,msg);return}catch(e){if(!e.conflict||t>3)throw e;const c=await ghGet('config.json');CONFIG_SHA=c.sha;
-  if(c.data){fixSrc();[...(c.data.persons||[]).map((p,i)=>({...p,src:p.src||{w:String(W),p:i+1}})),...(c.data.former||[])].forEach(p=>{if(!people().some(q=>q.src.w==p.src.w&&q.src.p==p.src.p))(CONFIG.former=CONFIG.former||[]).push(p)})}}}}
+  if(c.data){fixSrc();if(!ST_EDIT){if(c.data.status)CONFIG.status=c.data.status;else delete CONFIG.status}const miss=p=>!people().some(q=>q.src.w==p.src.w&&q.src.p==p.src.p);(c.data.persons||[]).map((p,i)=>({...p,src:p.src||{w:String(W),p:i+1}})).filter(miss).forEach(p=>CONFIG.persons.push(p));(c.data.former||[]).filter(miss).forEach(p=>(CONFIG.former=CONFIG.former||[]).push(p))}}}}
 async function saveConfig(){
  const b=$('#saveCfg')||{};b.disabled=true;setSync('wait','جاري الحفظ…');
  try{await putConfig('توزيع الجرد');cfgDirty=false;setSync('ok','محفوظ ✓');toast('تم الحفظ')}
@@ -515,7 +537,7 @@ async function autoRefresh(force){
  const tab=ATAB;if(AUTO_BUSY||!LIVE[tab]||!K||!D||!CONFIG)return;if(!force&&(document.hidden||Date.now()<AUTO_NEXT))return;
  const a=document.activeElement;if(!force&&a&&/^(SELECT|INPUT)$/.test(a.tagName)&&Date.now()-LAST_ACT<6000)return; // busy choosing or typing: a few seconds later
  AUTO_BUSY=true;updAuto();
- try{if(!cfgDirty){const w=W,k=whoKey(),c=await ghGet('config.json');if(c.data&&W===w&&whoKey()===k&&!cfgDirty&&ATAB===tab){CONFIG=c.data;CONFIG_SHA=c.sha}} // people added from another device
+ try{if(!cfgDirty){const w=W,k=whoKey(),c=await ghGet('config.json');if(c.data&&W===w&&whoKey()===k&&!cfgDirty&&ATAB===tab){CONFIG=c.data;CONFIG_SHA=c.sha;adminHead()}} // people or status changed from another device
   await loadAll(true);if(tab==='costs')await loadCosts();if(ATAB===tab&&$('#cAuto')){await redrawLive();setSync('ok','محدّث ✓')}}
  catch(e){if(ATAB===tab)setSync('err','تعذّر التحديث — الأرقام من آخر تحديث');AUTO_NEXT=Date.now()+AUTO_MS}
  finally{AUTO_BUSY=false;updAuto()}}
@@ -861,7 +883,7 @@ async function clrAsk(){const b=$('#clrOpen'),box=$('#clrBox');b.disabled=true;b
  $('#clrNo').onclick=()=>{box.innerHTML=''};$('#clrTel').focus();
  $('#clrGo').onclick=async()=>{const m=t=>{const e=$('#clrMsg');if(e)e.innerHTML=t},g=$('#clrGo');g.disabled=true;m('جاري التحقق…');
   if(!await clrOk($('#clrTel').value)){m('<span class="neg">رقم الجوال غير صحيح. ما انمسح شيء.</span>');g.disabled=false;return}
-  try{const k=await clearCount(m);ALL={};APPR={items:{}};APPR_SHA=null;REVS={};box.innerHTML=`<p style="color:#127a3a;font-weight:bold;margin:10px 0 0">✔ انمسح جرد ${k} صنف من ${esc(whName())}، وانحفظت منه نسخة احتياطية. خلّ الأشخاص يحدّثون صفحاتهم ويبدؤون من جديد.</p>`}
+  try{const k=await clearCount(m);ALL={};APPR={items:{}};APPR_SHA=null;REVS={};box.innerHTML=`<p style="color:#127a3a;font-weight:bold;margin:10px 0 0">✔ انمسح جرد ${k} صنف من ${esc(whName())}، وانحفظت منه نسخة احتياطية. خلّ الأشخاص يحدّثون صفحاتهم ويبدؤون من جديد.${stNow()?' <span class="neg">الجرد ما زال موقوفًا — افتحه من «الأشخاص والروابط».</span>':''}</p>`}
   catch(e){m('<span class="neg">ما اكتمل المسح: '+esc(e.message)+' — اضغط الزر مرة ثانية.</span>');g.disabled=false}}}
 async function clearCount(m){m('جاري حفظ نسخة احتياطية…');await loadAll();if(LOAD_ERR)throw new Error('تعذّر تحميل الجرد');const at=new Date().toISOString(),old={},files=people().map((_,i)=>cpath(i)),nC=files.length;
  for(let i=1;i<=3;i++)files.push(`reviews/r${i}.json`);files.push('reviews/approvals.json');
@@ -968,7 +990,7 @@ async function workerInit(){
  loadMine();
  $('#sub').textContent=`كل أصناف المستودع (${MINE.length}) — رصيد النظام بتاريخ ${D.date}`;
  $('#workerBar').style.display='block';$('#workerView').style.display='flex';
- await pull();render();
+ await pull();render();applyHold();setInterval(checkHold,30000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkHold()});
  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden'&&dirty)doSave(true)});
  window.addEventListener('pagehide',()=>{if(dirty)doSave(true)});
  window.addEventListener('online',()=>{if(dirty)scheduleSave(500)});
@@ -1006,7 +1028,7 @@ async function doSave(keep){
     dirty=false;CSHA=await ghPut(MYFILE(),payload(),CSHA,msg,keep);lastSaveAt=Date.now();setSync('ok','محفوظ في GitHub ✓')}catch(e2){fail(e2)}}
   else fail(e);
  }
- saving=false;cacheLocal();
+ saving=false;cacheLocal();holdSave();
  if(dirty&&!saveT)scheduleSave();if(dirty&&$('#sync').classList.contains('ok'))setSync('wait','فيه إدخال جديد — يُرفع بعد قليل');
 }
 function render(){
@@ -1054,7 +1076,15 @@ let tq;$('#q').addEventListener('input',()=>{clearTimeout(tq);tq=setTimeout(()=>
 $('#filter').onchange=()=>{render();scrollTo(0,0)};
 $('#menuBtn').onclick=()=>$('#nav').classList.toggle('open');
 $('#refreshBtn').onclick=async()=>{if(dirty){await doSave()}try{const st=await ghGet('/settings.json');if(st.data)SETTINGS={...SETTINGS,...st.data}}catch(e){}const nd=await ghGet('data.json').catch(()=>null);if(nd&&nd.data){D=nd.data;D.wh=whName()||D.wh}const c=await ghGet('config.json').catch(()=>null);if(c&&c.data){CONFIG=c.data;CONFIG_SHA=c.sha}await workerReinit()};
-async function workerReinit(){findMe();if(ME<0||ME>=CONFIG.persons.length){location.reload();return}loadMine();await pull();render();toast('تم التحديث')}
+// the manager can pause or finish the count: whatever was typed is sent first, then the page shows only the notice
+let HELD='';
+function holdSave(){const e=$('#hSave');if(!e)return;e.innerHTML=dirty||saving?'<span style="color:#c00000;font-weight:bold">باقي إدخال ما انرفع — خلّ الصفحة مفتوحة لين يرتفع</span>':'<span style="color:#127a3a;font-weight:bold">جردك محفوظ ✓</span>'}
+function applyHold(){const n=stNow(),k=n?n.s:'';if(k===HELD)return;const was=HELD;HELD=k;document.body.classList.toggle('held',!!k);
+ if(k){if(document.activeElement)document.activeElement.blur();const x=ST[k];$('#holdView').innerHTML=`<div class="hbox" style="border-color:${x.c};background:${x.b}"><div class="ic">${x.i}</div><h2 style="color:${x.c}">${x.t}</h2><p>${k==='paused'?'المدير أوقف جرد <b>'+esc(D.wh||'')+'</b> مؤقتًا. انتظر، وبتفتح لك الصفحة لوحدها أول ما يرجع الجرد.':'اكتمل جرد <b>'+esc(D.wh||'')+'</b>. شكرًا لك، يعطيك العافية.'}</p><p id="hSave"></p></div>`;scrollTo(0,0);if(dirty)doSave();holdSave()}
+ else{$('#holdView').innerHTML='';if(was)loadOthers().then(()=>{render();toast('رجع الجرد — كمّل')})}}
+let HOLD_BUSY=false;
+async function checkHold(){if(HOLD_BUSY||document.hidden||!CONFIG)return;HOLD_BUSY=true;try{const c=await ghGet('config.json');if(c.data){if(c.data.status)CONFIG.status=c.data.status;else delete CONFIG.status;applyHold()}}catch(e){}HOLD_BUSY=false}
+async function workerReinit(){findMe();if(ME<0||ME>=CONFIG.persons.length){location.reload();return}loadMine();await pull();render();applyHold();toast('تم التحديث')}
 if(!ADMIN)$('#menuBtn').style.display='';else $('#menuBtn').remove();
 boot();
 </script>
