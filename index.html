@@ -88,6 +88,8 @@ td.c{text-align:center}
  .item .nm{grid-area:name}.item .sys{grid-area:sys;text-align:right}.item .qc{grid-area:q}.item .diff{grid-area:diff;text-align:right}.note{grid-area:note}
 }
 .batch{display:inline-block;background:#e8b923;color:#1b2540;font-weight:bold;border-radius:6px;padding:2px 8px;font-size:15px}
+.oth{display:inline-block;margin-right:8px;font-size:12px;color:#6b4a00;background:#fff3d6;border-radius:4px;padding:1px 7px}
+.st{display:inline-block;border-radius:6px;padding:2px 9px;font-size:12px;font-weight:bold;white-space:nowrap}
 </style>
 </head>
 <body>
@@ -95,14 +97,14 @@ td.c{text-align:center}
  <div class="top">
   <button class="btn o" id="menuBtn" style="background:#fff">☰ الأقسام</button>
   <h1 id="title">جرد المخزون — قوى الرواد<small id="sub">جاري التحميل…</small></h1>
-  <div class="tabs" id="adminTabs" style="display:none"><select id="whSel" class="inp" style="padding:6px;font-size:13px;max-width:180px"></select><button data-t="upload">📄 رفع التقرير</button><button data-t="assign" class="on">التوزيع والروابط</button><button data-t="track">متابعة الجرد</button><button data-t="points">نقاط الجرد</button><button data-t="costs">التكاليف والفروقات</button><button data-t="approve">اعتماد المراجعة</button></div>
+  <div class="tabs" id="adminTabs" style="display:none"><select id="whSel" class="inp" style="padding:6px;font-size:13px;max-width:180px"></select><button data-t="upload">📄 رفع التقرير</button><button data-t="assign" class="on">الأشخاص والروابط</button><button data-t="track">متابعة الجرد</button><button data-t="points">نقاط الجرد</button><button data-t="costs">التكاليف والفروقات</button><button data-t="approve">اعتماد المراجعة</button></div>
   <span class="sync" id="sync">…</span>
  </div>
  <div id="workerBar" style="display:none">
   <div class="bar">
    <input type="search" id="q" placeholder="ابحث برقم الصنف أو اسمه…" autocomplete="off">
    <select id="filter">
-    <option value="all">كل أصنافي</option><option value="todo">لم تُجرد بعد</option><option value="done">تم جردها</option><option value="diff">فيها فرق</option><option value="neg">سالبة بالنظام</option>
+    <option value="all">كل الأصناف</option><option value="todo">ما جردتها أنا</option><option value="none">ما جردها أي أحد</option><option value="done">جردتها</option><option value="diff">فيها فرق</option><option value="neg">سالبة بالنظام</option>
    </select>
    <button class="btn o" id="refreshBtn">↻ تحديث</button>
   </div>
@@ -137,6 +139,8 @@ const P=H.get('p')?+H.get('p'):null;            // worker number 1..5
 let W=H.get('w')||'';let SETTINGS=null,SETTINGS_SHA=null;
 const RV=H.get('r')?+H.get('r'):null;             // reviewer number 1..3
 const ADMIN=!P&&!RV;                              // no p/r => manager page
+const ORIG={w:W};let ME=-1;                        // the link's own warehouse, and the position of this person
+const MYFILE=()=>`/w${ORIG.w}/counts/p${P}.json`;   // never changes, whatever the manager does with the list
 
 // ---------- GitHub storage ----------
 const b64e=s=>{const b=new TextEncoder().encode(s);let x='';for(let i=0;i<b.length;i+=0x8000)x+=String.fromCharCode.apply(null,b.subarray(i,i+0x8000));return btoa(x)};
@@ -166,24 +170,36 @@ async function ghPut(path,data,sha,msg,keep){path=rp(path);
 
 // ---------- data ----------
 let D,CONFIG=null,CONFIG_SHA=null;
-function splitCats(n){const cc=catCount(),idx=D.cats.map((c,i)=>i).filter(i=>cc[i]);const tot=idx.reduce((a,i)=>a+cc[i],0);const P=Array.from({length:n},()=>({name:'',cats:[]}));let acc=0,k=0;idx.forEach(i=>{if(k<n-1&&acc>=tot*(k+1)/n)k++;P[k].cats.push(i);acc+=cc[i]});return P}
-function defaultConfig(){return {persons:splitCats(3),updated:new Date().toISOString()}}
-function catCount(){const c={};D.items.forEach(x=>c[x[0]]=(c[x[0]]||0)+1);return c}
-function personOfCat(ci){for(let i=0;i<CONFIG.persons.length;i++)if(CONFIG.persons[i].cats.includes(ci))return i;return -1}
-function link(n){return location.origin+location.pathname+'#k='+encodeURIComponent(K)+'&w='+W+'&p='+n}
+// Everyone counts every item of the warehouse; the actual quantity is the sum of what all of them entered.
+// config.persons = people counting now, config.former = people who stopped (their count stays and is still summed).
+// Each person's count lives in its own file: src {w: warehouse folder, p: number}. Without src it is this warehouse, position+1.
+const allCats=()=>D.cats.map((_,i)=>i);
+function defaultConfig(){return {persons:[{name:'',cats:allCats()}],updated:new Date().toISOString()}}
+const people=()=>[...CONFIG.persons,...(CONFIG.former||[])];
+const srcOf=(p,i)=>p.src||{w:W,p:i+1};
+const cpath=i=>{const x=srcOf(people()[i],i);return `/w${x.w}/counts/p${x.p}.json`};
+const pName=(p,i)=>p.name||('الشخص '+(p.src&&p.src.w==W?p.src.p:i+1));
+const colr=n=>COLORS[(n-1)%COLORS.length];
+const pills=(parts,q)=>parts.map(x=>`<span style="white-space:nowrap"><span class="pill" style="background:${colr(x.n)}">${x.n}</span> ${esc(x.person)}${q&&parts.length>1?` <b>${fmt(x.q)}</b>`:''}</span>`).join(' + ');
+function fixSrc(){CONFIG.persons.forEach((p,i)=>{if(!p.src)p.src={w:String(W),p:i+1}})}
+async function ghList(dir){dir=rp(dir);const r=await fetch(`https://api.github.com/repos/${REPO}/contents/${dir}?ref=${BRANCH}&t=${Date.now()}`,{headers:{Authorization:'Bearer '+K,Accept:'application/vnd.github+json'},cache:'no-store'});
+ if(r.status===404)return [];if(!r.ok)throw await apiErr(r,'GET');const j=await r.json();return Array.isArray(j)?j:[]}
+function link(n){return location.origin+location.pathname+'#k='+encodeURIComponent(K)+'&w='+srcOf(CONFIG.persons[n-1],n-1).w+'&p='+srcOf(CONFIG.persons[n-1],n-1).p}
 function rlink(n){return location.origin+location.pathname+'#k='+encodeURIComponent(K)+'&w='+W+'&r='+n}
-function reviewers(){CONFIG.reviewers=CONFIG.reviewers||[];while(CONFIG.reviewers.length<3)CONFIG.reviewers.push({name:'',persons:CONFIG.persons.map((_,i)=>i+1)});return CONFIG.reviewers}
+function reviewers(){CONFIG.reviewers=CONFIG.reviewers||[];while(CONFIG.reviewers.length<3)CONFIG.reviewers.push({name:'',persons:[]});CONFIG.reviewers.forEach(r=>r.persons=CONFIG.persons.map((_,i)=>i+1));return CONFIG.reviewers}
 
+function findMe(){ME=P?people().findIndex((p,i)=>{const x=srcOf(p,i);return x.w==ORIG.w&&x.p==P}):-1}
 async function boot(){
  if(!K){showSetup();return}
  setSync('wait','جاري الاتصال…');
  try{const st=await ghGet('/settings.json');if(!st.sha){const rr=await fetch('https://api.github.com/repos/'+REPO,{headers:{Authorization:'Bearer '+K},cache:'no-store'});if(rr.status===404){const e=new Error('404');e.auth=true;throw e}if(!rr.ok)throw await apiErr(rr,'GET')}
   SETTINGS=st.data||{warehouses:[],mappings:{}};SETTINGS_SHA=st.sha;SETTINGS.warehouses=SETTINGS.warehouses||[];SETTINGS.mappings=SETTINGS.mappings||{};
   if(!W&&SETTINGS.warehouses.length)W=SETTINGS.warehouses[0].id;
-  D=null;if(W){const d=await ghGet('data.json');D=d.data}
+  ORIG.w=W;
+  D=null;if(W){const d=await ghGet('data.json');D=d.data;if(D)D.wh=whName()||D.wh}
   if(!D){setSync('ok','متصل ✓');if(ADMIN){adminInit();return}$('#sub').textContent='لم يُرفع تقرير المخزون لهذا المستودع بعد — كلّم المدير';return}
   buildCosts();
-  const c=await ghGet('config.json');CONFIG=c.data||defaultConfig();CONFIG_SHA=c.sha;setSync('ok','متصل ✓')}
+  const c=await ghGet('config.json');CONFIG=c.data||defaultConfig();CONFIG_SHA=c.sha;findMe();setSync('ok','متصل ✓')}
  catch(e){setSync('err','تعذّر الاتصال');if(!ADMIN){$('#sub').textContent=e.auth?'المفتاح في الرابط غير صالح أو منتهي — اطلب رابطاً جديداً من المدير':'تعذّر الاتصال بالإنترنت — حدّث الصفحة';return}showSetup((e.auth?'المفتاح غير صالح أو منتهي، أو ليس له صلاحية على المستودع. ':'تعذّر الاتصال بمستودع البيانات. ')+'('+e.message+')');return}
  if(ADMIN)adminInit();else if(RV)reviewerInit();else workerInit();
 }
@@ -211,7 +227,7 @@ function adminInit(){
  renderAdmin();
 }
 // make a just-saved warehouse the open one, so every tab shows it without reloading the page
-async function openWh(id,data){W=id;D=data;ALL={};APPR={items:{}};APPR_SHA=null;REVS={};COSTS=null;buildCosts();
+async function openWh(id,data){W=id;D=data;D.wh=whName()||D.wh;ALL={};APPR={items:{}};APPR_SHA=null;REVS={};COSTS=null;buildCosts();
  const c=await ghGet('config.json');CONFIG=c.data||defaultConfig();CONFIG_SHA=c.sha;history.replaceState(null,'',location.pathname+location.search+'#w='+encodeURIComponent(id));adminHead()}
 function adminHead(){
  $('#title').firstChild.textContent='جرد المخزون — '+BRAND+(whName()?' — '+whName():'');
@@ -226,98 +242,103 @@ let APPR={items:{}},APPR_SHA=null,REVS={};
 let LOAD_ERR=false;
 function warnLoad(){if(LOAD_ERR)$('#adminView').insertAdjacentHTML('afterbegin','<div class="card" style="border-color:#c00000"><b class="neg">⚠ تعذّر تحميل جرد بعض الأشخاص، فالأرقام هنا ناقصة. اضغط تحديث قبل التصدير.</b></div>')}
 const expOk=()=>{if(LOAD_ERR)toast('الجرد ناقص بسبب الاتصال — اضغط تحديث ثم صدّر');return !LOAD_ERR};
-async function loadAll(){LAST_LOAD=Date.now();ALL={};LOAD_ERR=false;await Promise.all(CONFIG.persons.map((_,i)=>i+1).map(async n=>{try{ALL[n]=(await ghGet(`counts/p${n}.json`)).data||{items:{}}}catch(e){ALL[n]={items:{},err:1};LOAD_ERR=true}}).concat([(async()=>{try{const r=await ghGet('reviews/approvals.json');APPR=r.data||{items:{}};APPR.items=APPR.items||{};APPR_SHA=r.sha}catch(e){LOAD_ERR=true}})()]))}
+// a count file that no listed person points to is never ignored: it joins the stopped people
+async function adoptOrphans(){try{const l=await ghList('counts'),used=new Set(people().map((p,i)=>{const x=srcOf(p,i);return x.w==W?String(x.p):''}));
+ for(const f of l){const m=/^p(\d+)\.json$/.exec(f.name);if(!m||used.has(m[1])||f.size<150)continue;const d=(await ghGet('counts/'+f.name)).data;if(d&&Object.values(d.items||{}).some(hasQ)){fixSrc();(CONFIG.former=CONFIG.former||[]).push({name:d.name||'',src:{w:String(W),p:+m[1]}})}}}catch(e){LOAD_ERR=true}}
+async function loadAll(){LAST_LOAD=Date.now();ALL={};LOAD_ERR=false;await adoptOrphans();await Promise.all(people().map((_,i)=>i+1).map(async n=>{try{ALL[n]=(await ghGet(cpath(n-1))).data||{items:{}}}catch(e){ALL[n]={items:{},err:1};LOAD_ERR=true}}).concat([(async()=>{try{const r=await ghGet('reviews/approvals.json');APPR=r.data||{items:{}};APPR.items=APPR.items||{};APPR_SHA=r.sha}catch(e){LOAD_ERR=true}})()]))}
 async function loadReviews(){REVS={};await Promise.all([1,2,3].map(async n=>{try{REVS[n]=(await ghGet(`reviews/r${n}.json`)).data||{items:{}}}catch(e){REVS[n]={items:{},err:1}}}))}
 function renderAdmin(){if(ATAB==='upload')return renderUpload();if(!D){$('#adminView').innerHTML='<div class="card"><h2>ما فيه بيانات بعد</h2><p>ارفع تقرير المخزون من تبويب «📄 رفع التقرير» أولاً.</p></div>';return}if(ATAB==='assign')renderAssign();else if(ATAB==='points')renderPoints();else if(ATAB==='costs')renderCosts();else if(ATAB==='approve')renderApprove();else renderTrack()}
+async function countIn(i){const d=(await ghGet(cpath(i))).data;return d?Object.values(d.items||{}).filter(hasQ).length:0}
+async function newPerson(){fixSrc();const used=new Set(people().filter(p=>p.src.w==W).map(p=>p.src.p));const l=await ghList('counts');l.forEach(f=>{const m=/^p(\d+)\.json$/.exec(f.name);if(m&&f.size>=150)used.add(+m[1])});let n=1;while(used.has(n))n++;return {name:'',cats:allCats(),src:{w:String(W),p:n}}}
+// stop a person: the count stays in its file and stays in the sum; someone who never counted is simply removed
+async function stopPerson(i){fixSrc();const n=await countIn(i),p=CONFIG.persons.splice(i,1)[0];if(n)(CONFIG.former=CONFIG.former||[]).push(p);return n}
+async function peopleChange(fn){if(peopleChange.b)return;peopleChange.b=true;setSync('wait','جاري الحفظ…');const old=JSON.stringify(CONFIG);
+ try{const t=await fn();await putConfig('تعديل الأشخاص');cfgDirty=false;ALL={};setSync('ok','محفوظ ✓');toast(t)}catch(e){CONFIG=JSON.parse(old);setSync('err','لم يُحفظ');toast('تعذّر الحفظ — ما تغيّر شيء. حاول مرة ثانية')}
+ peopleChange.b=false;if(ATAB==='assign')renderAssign()}
 function renderAssign(){
- const cc=catCount(),tot=CONFIG.persons.map(()=>0);D.cats.forEach((c,i)=>{const p=personOfCat(i);if(p>=0)tot[p]+=cc[i]||0});
- const un=D.cats.map((c,i)=>i).filter(i=>personOfCat(i)<0&&cc[i]);
- let h=`<div class="card"><h2>الأشخاص (${CONFIG.persons.length}) <span style="font-size:13px;font-weight:normal;margin-right:10px">عدد الأشخاص: <input type="number" id="pcount" min="1" max="10" value="${CONFIG.persons.length}" class="inp" style="width:70px;padding:4px"> <button class="btn o" id="pcountGo" style="padding:4px 10px">تطبيق</button> <button class="btn o" id="pauto" style="padding:4px 10px">توزيع تلقائي متساوي</button></span></h2><div class="persons">`;
- CONFIG.persons.forEach((p,i)=>{h+=`<div class="pc" style="border-color:${COLORS[i]}"><div class="hd"><span class="num" style="background:${COLORS[i]}">${i+1}</span><input class="inp pname" data-i="${i}" placeholder="اسم الشخص ${i+1}" value="${esc(p.name)}"></div>
-  <div class="meta">${p.cats.length} تصنيف — <b>${tot[i]}</b> صنف</div>
-  <div class="acts"><button class="btn w" data-wa="${i+1}">إرسال واتساب</button><button class="btn o" data-cp="${i+1}">نسخ الرابط</button></div></div>`});
- h+=`</div><p style="font-size:13px;color:#555">اكتب الأسماء ووزّع التصنيفات تحت، ثم اضغط <b>حفظ التوزيع</b> قبل إرسال الروابط. أي تعديل لاحق يظهر للشخص بمجرد تحديث صفحته.</p>
- <button class="btn g" id="saveCfg">💾 حفظ التوزيع</button> ${un.length?`<span class="neg" style="margin-right:8px">⚠ ${un.length} تصنيف غير موزّع</span>`:''}</div>
- <div class="card"><h2>توزيع التصنيفات على الأشخاص</h2><table><tr><th>التصنيف</th><th style="width:80px">عدد الأصناف</th><th style="width:220px">يجرده</th></tr>`;
- D.cats.forEach((c,i)=>{if(!cc[i])return;const p=personOfCat(i);
-  h+=`<tr><td>${esc(c)}</td><td class="c">${cc[i]}</td><td><select class="assign" data-c="${i}" style="width:100%;border-right:6px solid ${p>=0?COLORS[p]:'#ccc'}"><option value="-1">— غير موزّع —</option>${CONFIG.persons.map((q,j)=>`<option value="${j}" ${j===p?'selected':''}>${j+1}. ${esc(q.name||'الشخص '+(j+1))}</option>`).join('')}</select></td></tr>`});
- h+='</table></div>';
- h+=`<div class="card"><h2>المراجعون (حتى 3 أشخاص)</h2><p style="font-size:13px;color:#555;margin:0 0 8px">المراجع يشوف الأصناف المجرودة بس (بدون رصيد النظام)، ويحط ✓ للصحيح أو «مراجعة» مع الكمية الصحيحة. التصحيح ما ينعتمد إلا من تبويب «اعتماد المراجعة».</p><div class="persons">`+
+ const N=D.items.length,F=CONFIG.former||[];
+ let h=`<div class="card"><h2>الأشخاص (${CONFIG.persons.length}) <span style="font-size:13px;font-weight:normal;margin-right:10px">عدد الأشخاص: <input type="number" id="pcount" min="1" max="20" value="${CONFIG.persons.length}" class="inp" style="width:70px;padding:4px"> <button class="btn o" id="pcountGo" style="padding:4px 10px">تطبيق</button></span></h2>
+ <p style="font-size:14px;margin:0 0 10px;background:#f1fbf4;border-radius:8px;padding:8px 10px">كل شخص يجرد <b>كل أصناف</b> ${esc(whName())} (${N} سطر)، ويكتب العدد اللي شافه هو فقط. <b>الفعلي = مجموع جرد كل الأشخاص</b>. مثال: 10 + 15 + 15 = 40.</p><div class="persons">`;
+ CONFIG.persons.forEach((p,i)=>{h+=`<div class="pc" style="border-color:${colr(i+1)}"><div class="hd"><span class="num" style="background:${colr(i+1)}">${i+1}</span><input class="inp pname" data-i="${i}" placeholder="اسم الشخص ${i+1}" value="${esc(p.name)}"></div>
+  <div class="acts"><button class="btn w" data-wa="${i+1}">إرسال واتساب</button><button class="btn o" data-cp="${i+1}">نسخ الرابط</button>${CONFIG.persons.length>1?`<button class="btn o pstop" data-i="${i}" style="color:#c00000;border-color:#c00000">إيقاف</button>`:''}</div></div>`});
+ h+=`</div>${F.length?`<div style="margin-top:12px;border-top:1px solid var(--line);padding-top:10px"><b style="font-size:14px">أشخاص موقوفون — جردهم محفوظ وما زال محسوبًا في الفعلي</b>${F.map((p,i)=>`<div style="display:flex;gap:8px;align-items:center;margin-top:6px"><span style="flex:1">⏸ ${esc(pName(p,CONFIG.persons.length+i))}</span><button class="btn o pback" data-i="${i}" style="padding:4px 12px">رجّعه</button></div>`).join('')}</div>`:''}
+ <p style="font-size:13px;color:#555">اكتب الأسماء واضغط <b>حفظ</b>، ثم أرسل لكل شخص رابطه. تغيير العدد والإيقاف ينحفظ مباشرة، وما يمسح أي جرد.</p>
+ <button class="btn g" id="saveCfg">💾 حفظ الأسماء</button></div>`;
+ h+=`<div class="card"><h2>المراجعون (حتى 3 أشخاص)</h2><p style="font-size:13px;color:#555;margin:0 0 8px">المراجع يشوف الأصناف المجرودة بس (بدون رصيد النظام) مع مجموع الكمية، ويحط ✓ للصحيح أو «مراجعة» مع الكمية الصحيحة. التصحيح ما ينعتمد إلا من تبويب «اعتماد المراجعة».</p><div class="persons">`+
   reviewers().map((r,i)=>`<div class="pc" style="border-color:#555"><div class="hd"><span class="num" style="background:#555">م${i+1}</span><input class="inp rname" data-i="${i}" placeholder="اسم المراجع ${i+1}" value="${esc(r.name)}"></div>
-  <div class="meta">يراجع جرد: ${CONFIG.persons.map((_,i)=>i+1).map(n=>`<label style="white-space:nowrap;margin-left:6px"><input type="checkbox" class="rp" data-i="${i}" value="${n}" ${r.persons.includes(n)?'checked':''}> ${n}. ${esc(CONFIG.persons[n-1].name||'الشخص '+n)}</label>`).join(' ')}</div>
   <div class="acts"><button class="btn w" data-rwa="${i+1}">إرسال واتساب</button><button class="btn o" data-rcp="${i+1}">نسخ الرابط</button></div></div>`).join('')+
   `</div><button class="btn g" id="saveCfg2" style="margin-top:8px">💾 حفظ المراجعين</button></div>`;
  $('#adminView').innerHTML=h;
  document.querySelectorAll('.rname').forEach(e=>e.oninput=()=>{reviewers()[+e.dataset.i].name=e.value;cfgDirty=true});
- document.querySelectorAll('.rp').forEach(e=>e.onchange=()=>{const r=reviewers()[+e.dataset.i],n=+e.value;r.persons=r.persons.filter(x=>x!==n);if(e.checked)r.persons.push(n);r.persons.sort();cfgDirty=true});
  $('#saveCfg2').onclick=saveConfig;
  document.querySelectorAll('[data-rcp]').forEach(b=>b.onclick=async()=>{if(cfgDirty||!CONFIG_SHA)await saveConfig();try{await navigator.clipboard.writeText(rlink(+b.dataset.rcp));toast('تم نسخ رابط المراجع')}catch(e){prompt('انسخ الرابط:',rlink(+b.dataset.rcp))}});
  document.querySelectorAll('[data-rwa]').forEach(b=>b.onclick=async()=>{const w=window.open('about:blank','_blank');if(cfgDirty||!CONFIG_SHA)await saveConfig();const n=+b.dataset.rwa,r=reviewers()[n-1];
   const msg=`السلام عليكم ${r.name||''}\nهذا رابط مراجعة جرد ${whName()} (${BRAND}) الخاص فيك:\n${rlink(n)}\nراجع كل صنف مجرود: ✓ إذا الكمية صحيحة، أو «مراجعة» واكتب الكمية الصحيحة. الحفظ تلقائي.`;
   const u='https://wa.me/?text='+encodeURIComponent(msg);if(w)w.location=u;else location.href=u});
  document.querySelectorAll('.pname').forEach(e=>e.oninput=()=>{CONFIG.persons[+e.dataset.i].name=e.value;cfgDirty=true});
- document.querySelectorAll('.pname').forEach(e=>e.onchange=()=>{const i=+e.dataset.i;document.querySelectorAll(`.assign option[value="${i}"]`).forEach(o=>o.textContent=(i+1)+'. '+(CONFIG.persons[i].name||'الشخص '+(i+1)))});
- document.querySelectorAll('.assign').forEach(e=>e.onchange=()=>{const ci=+e.dataset.c,to=+e.value;CONFIG.persons.forEach(p=>p.cats=p.cats.filter(x=>x!==ci));if(to>=0)CONFIG.persons[to].cats.push(ci);cfgDirty=true;renderAssign()});
  $('#saveCfg').onclick=saveConfig;
- $('#pcountGo').onclick=async()=>{let n=Math.max(1,Math.min(10,Math.floor(+$('#pcount').value)||1));
-  for(let i=n+1;i<=CONFIG.persons.length;i++){let has;try{const c=await ghGet(`counts/p${i}.json`);has=c.data&&Object.values(c.data.items||{}).some(e=>e.q!==''&&e.q!=null)}catch(e){toast('تعذّر التحقق من الجرد — حاول مرة ثانية');return}if(has){alert('الشخص '+i+' عنده جرد محفوظ. لو نقصت العدد بيختفي جرده من التقارير، فخلّ العدد كما هو وانقل تصنيفاته لغيره.');return}}
-  while(CONFIG.persons.length<n)CONFIG.persons.push({name:'',cats:[]});if(CONFIG.persons.length>n)CONFIG.persons=CONFIG.persons.slice(0,n);reviewers().forEach(r=>r.persons=r.persons.filter(x=>x<=n));cfgDirty=true;renderAssign();toast('اضغط «حفظ التوزيع» لحفظ التغيير')};
- $('#pauto').onclick=()=>{const names=CONFIG.persons.map(p=>p.name);CONFIG.persons=splitCats(CONFIG.persons.length);CONFIG.persons.forEach((p,i)=>p.name=names[i]||'');cfgDirty=true;renderAssign();toast('تم التوزيع — اضغط «حفظ التوزيع»')};
+ $('#pcountGo').onclick=()=>{const n=Math.max(1,Math.min(20,Math.floor(+$('#pcount').value)||1)),was=CONFIG.persons.length;if(n===was)return;
+  peopleChange(async()=>{fixSrc();let kept=0,back=0;while(CONFIG.persons.length>n)if(await stopPerson(CONFIG.persons.length-1))kept++;
+   while(CONFIG.persons.length<n){if((CONFIG.former||[]).length){CONFIG.persons.push({...CONFIG.former.pop(),cats:allCats()});back++}else CONFIG.persons.push(await newPerson())}
+   return n<was?(kept?'تم. جرد الموقوفين محفوظ ومحسوب في الفعلي':'تم'):back?'تم. رجع الموقوفون أولاً بجردهم':'تمت الإضافة — أرسل الروابط'})};
+ document.querySelectorAll('.pstop').forEach(b=>b.onclick=()=>{const i=+b.dataset.i;if(!b.dataset.arm){b.dataset.arm=1;b.textContent='متأكد؟ إيقاف';return}peopleChange(async()=>await stopPerson(i)?'تم الإيقاف. جرده محفوظ ومحسوب في الفعلي':'تم الإيقاف')});
+ document.querySelectorAll('.pback').forEach(b=>b.onclick=()=>peopleChange(async()=>{fixSrc();CONFIG.persons.push({...CONFIG.former.splice(+b.dataset.i,1)[0],cats:allCats()});return 'رجع بجرده ورابطه القديم'}));
  document.querySelectorAll('[data-cp]').forEach(b=>b.onclick=async()=>{if(cfgDirty||!CONFIG_SHA)await saveConfig();try{await navigator.clipboard.writeText(link(+b.dataset.cp));toast('تم نسخ الرابط')}catch(e){prompt('انسخ الرابط:',link(+b.dataset.cp))}});
  document.querySelectorAll('[data-wa]').forEach(b=>b.onclick=async()=>{const w=window.open('about:blank','_blank');if(cfgDirty||!CONFIG_SHA)await saveConfig();const n=+b.dataset.wa,p=CONFIG.persons[n-1];
-  const msg=`السلام عليكم ${p.name||''}\nهذا رابط جرد ${whName()} (${BRAND}) الخاص فيك (${p.cats.length} تصنيف):\n${link(n)}\nأدخل الكمية الفعلية لكل صنف، والحفظ تلقائي.`;
+  const msg=`السلام عليكم ${p.name||''}\nهذا رابط جرد ${whName()} (${BRAND}) الخاص فيك:\n${link(n)}\nاكتب لكل صنف العدد اللي شفته أنت فقط، وجرد الباقين ينجمع معه تلقائياً. الحفظ تلقائي.`;
   const u='https://wa.me/?text='+encodeURIComponent(msg);if(w)w.location=u;else location.href=u});
 }
 let cfgDirty=false;
+// if another tab saved meanwhile, nobody it listed may be dropped: they are kept as stopped people
+async function putConfig(msg){CONFIG.updated=new Date().toISOString();CONFIG.persons.forEach(p=>{p.cats=allCats()});reviewers();
+ for(let t=0;;t++){try{CONFIG_SHA=await ghPut('config.json',CONFIG,CONFIG_SHA,msg);return}catch(e){if(!e.conflict||t>3)throw e;const c=await ghGet('config.json');CONFIG_SHA=c.sha;
+  if(c.data){fixSrc();[...(c.data.persons||[]).map((p,i)=>({...p,src:p.src||{w:String(W),p:i+1}})),...(c.data.former||[])].forEach(p=>{if(!people().some(q=>q.src.w==p.src.w&&q.src.p==p.src.p))(CONFIG.former=CONFIG.former||[]).push(p)})}}}}
 async function saveConfig(){
  const b=$('#saveCfg')||{};b.disabled=true;setSync('wait','جاري الحفظ…');
- CONFIG.updated=new Date().toISOString();
- try{CONFIG_SHA=await ghPut('config.json',CONFIG,CONFIG_SHA,'توزيع الجرد');cfgDirty=false;setSync('ok','محفوظ ✓');toast('تم حفظ التوزيع')}
- catch(e){if(e.conflict){try{const c=await ghGet('config.json');CONFIG_SHA=c.sha;CONFIG_SHA=await ghPut('config.json',CONFIG,CONFIG_SHA,'توزيع الجرد');setSync('ok','محفوظ ✓');toast('تم حفظ التوزيع')}catch(e2){setSync('err','لم يُحفظ');toast('تعذّر الحفظ')}}else{setSync('err','لم يُحفظ');toast('تعذّر الحفظ: '+e.message)}}
+ try{await putConfig('توزيع الجرد');cfgDirty=false;setSync('ok','محفوظ ✓');toast('تم الحفظ')}
+ catch(e){setSync('err','لم يُحفظ');toast('تعذّر الحفظ: '+e.message)}
  b.disabled=false;
 }
 function renderTrackFromCache(){renderTrack(true)}
 async function renderTrack(cached){
  if(cached!==true){$('#adminView').innerHTML='<div class="empty">جاري تحميل الجرد من GitHub…</div>';setSync('wait','جاري التحميل…');
  await loadAll();setSync('ok','محدّث ✓');}
- const byCode={};D.items.forEach(x=>byCode[x[2]]=x);
- const cc=catCount();
- let h=`<div class="card"><h2>تقدّم الجرد</h2><table><tr><th>#</th><th>الشخص</th><th>أصنافه</th><th>تم جرده</th><th>النسبة</th><th>فيها فرق</th><th>آخر إدخال</th></tr>`;
- const rows=[];
- const cm=rawCountedMap();for(const c in cm){const it=byCode[c];if(it)rows.push({n:cm[c].n,person:cm[c].person,it,e:{q:cm[c].q,t:cm[c].t,n:cm[c].note},d:+cm[c].q-it[5]})}
- CONFIG.persons.forEach((p,i)=>{const n=i+1,its=ALL[n].items||{};let tot=0;p.cats.forEach(c=>tot+=cc[c]||0);
-  let done=0,dif=0,last='',inh=0,outside=0;rows.forEach(r=>{if(p.cats.includes(r.it[0])){done++;if(r.n!==n)inh++;if(Math.abs(r.d)>1e-9)dif++}else if(r.n===n)outside++});
-  for(const c in its)if(hasQ(its[c])&&(its[c].t||'')>last)last=its[c].t;
-  const pct=tot?Math.round(done*100/tot):0;
-  h+=`<tr><td class="c"><span class="pill" style="background:${COLORS[i]}">${n}</span></td><td>${esc(p.name||'—')}${ALL[n].err?' <span class="neg">(تعذّر التحميل)</span>':''}</td><td class="c">${tot}</td><td class="c">${done}${inh?`<div style="font-size:11px;color:#127a3a" title="انجردت قبل ما تنتقل له، وباقية مجرودة">منها ${inh} جردها غيره</div>`:''}${outside?`<div style="font-size:11px;color:#9c6500" title="أصناف جردها وانتقلت لشخص ثاني، وتنحسب مجرودة عند الشخص الحالي">+${outside} انتقلت لغيره</div>`:''}</td><td><div class="prog" style="height:10px;border-radius:5px"><div style="width:${pct}%"></div></div><small>${pct}%</small></td><td class="c neg">${dif}</td><td class="c" style="font-size:12px">${last?new Date(last).toLocaleString('en-GB'):'—'}</td></tr>`});
- h+=`</table><div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn o" id="reload">↻ تحديث</button><button class="btn g" id="expAll">⬇ تصدير كل الجرد (Excel)</button></div></div>
- <div class="card"><h2>الأصناف المجرودة (<span id="tcount">${rows.length}</span>)</h2>
+ const cm=countedMap(),PP=people(),nA=CONFIG.persons.length,hb=hasBatch();
+ const rows=D.items.map(it=>{const e=cm[it[2]]||null,by={};if(e)e.parts.forEach(x=>by[x.n]=x);return {it,e,by,d:e?+(+e.q-it[5]).toFixed(6):null}});
+ const cnt=rows.filter(r=>r.e),multi=cnt.filter(r=>r.e.parts.length>1).length,dif=cnt.filter(r=>Math.abs(r.d)>1e-9).length,pct=rows.length?Math.round(cnt.length*100/rows.length):0;
+ let h=`<div class="card"><h2>تقدّم الجرد — ${esc(whName())}</h2><div class="cards"><div class="kpi"><div class="l">أصناف المستودع</div><div class="v">${rows.length}</div></div><div class="kpi green"><div class="l">مجرود (${pct}%)</div><div class="v" id="kDone">${cnt.length}</div></div><div class="kpi"><div class="l">باقي</div><div class="v">${rows.length-cnt.length}</div></div><div class="kpi"><div class="l">جردها أكثر من شخص</div><div class="v" id="kMulti">${multi}</div></div><div class="kpi red"><div class="l">فيها فرق</div><div class="v">${dif}</div></div></div>
+ <div class="prog" style="height:10px;border-radius:5px;margin:8px 0"><div style="width:${pct}%"></div></div>
+ <div style="overflow:auto"><table><tr><th>#</th><th>الشخص</th><th>جرد كم صنف</th><th>آخر إدخال</th></tr>`;
+ PP.forEach((p,i)=>{const n=i+1,its=(ALL[n]||{}).items||{};let done=0,last='';for(const c in its)if(hasQ(its[c])){done++;if((its[c].t||'')>last)last=its[c].t}
+  h+=`<tr><td class="c"><span class="pill" style="background:${colr(n)}">${n}</span></td><td>${esc(pName(p,i))}${i>=nA?' <small style="color:#9c6500">(موقوف — جرده محسوب)</small>':''}${(ALL[n]||{}).err?' <span class="neg">(تعذّر التحميل)</span>':''}</td><td class="c"><b>${done}</b></td><td class="c" style="font-size:12px">${last?new Date(last).toLocaleString('en-GB'):'—'}</td></tr>`});
+ const cats=[...new Set(rows.map(r=>r.it[0]))].sort((a,b)=>a-b);
+ h+=`</table></div><div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn o" id="reload">↻ تحديث</button><button class="btn g" id="expAll">⬇ تصدير كل الجرد (Excel)</button></div></div>
+ <div class="card"><h2>الجرد المجمّع (<span id="tcount"></span>)</h2><p style="font-size:13px;color:#555;margin:0 0 8px">الفعلي المجمّع = مجموع جرد كل الأشخاص للصنف.</p>
  <div class="tfilters" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
-  <input type="search" id="tq" class="inp" style="flex:1;min-width:200px" placeholder="ابحث برقم الصنف أو اسمه أو الملاحظة…" value="${esc(TF.q)}">
-  <select id="tp" class="inp"><option value="">كل الأشخاص</option>${CONFIG.persons.map((p,i)=>`<option value="${i+1}" ${TF.p==i+1?'selected':''}>${i+1}. ${esc(p.name||'الشخص '+(i+1))}</option>`).join('')}</select>
-  <select id="tc" class="inp" style="max-width:240px"><option value="">كل التصنيفات</option>${[...new Set(rows.map(r=>r.it[0]))].sort((a,b)=>a-b).map(c=>`<option value="${c}" ${TF.c===String(c)?'selected':''}>${esc(D.cats[c])}</option>`).join('')}</select>
-  <select id="td" class="inp"><option value="">كل الحالات</option><option value="diff" ${TF.d==='diff'?'selected':''}>فيها فرق</option><option value="plus" ${TF.d==='plus'?'selected':''}>زيادة (+)</option><option value="minus" ${TF.d==='minus'?'selected':''}>نقص (−)</option><option value="match" ${TF.d==='match'?'selected':''}>مطابق</option><option value="note" ${TF.d==='note'?'selected':''}>فيها ملاحظة</option></select>
+  <input type="search" id="tq" class="inp" style="flex:1;min-width:200px" placeholder="ابحث برقم الصنف أو اسمه أو الدفعة أو الملاحظة…" value="${esc(TF.q)}">
+  <select id="td" class="inp"><option value="">المجرود فقط</option><option value="all">كل الأصناف</option><option value="todo">لم يُجرد</option><option value="multi">جردها أكثر من شخص</option><option value="diff">فيها فرق</option><option value="plus">زيادة (+)</option><option value="minus">نقص (−)</option><option value="match">مطابق</option><option value="note">فيها ملاحظة</option></select>
+  <select id="tp" class="inp"><option value="">كل الأشخاص</option>${PP.map((p,i)=>`<option value="${i+1}">${i+1}. ${esc(pName(p,i))}</option>`).join('')}</select>
+  <select id="tc" class="inp" style="max-width:240px"><option value="">كل التصنيفات</option>${cats.map(c=>`<option value="${c}">${esc(D.cats[c])}</option>`).join('')}</select>
   <button class="btn o" id="tclear">مسح الفلاتر</button>
  </div>
  <div style="overflow:auto;max-height:65vh"><table id="tbl"></table></div></div>`;
- $('#adminView').innerHTML=h;
- const COLS=[['person','الشخص'],['cat','التصنيف'],['code','رقم'],['name','الصنف'],['sys','بالنظام'],['q','الفعلي'],['d','الفرق'],['t','وقت الإدخال'],['note','ملاحظة']];
- const val=(r,k)=>k==='person'?r.n:k==='cat'?D.cats[r.it[0]]:k==='code'?r.it[2]:k==='name'?r.it[3]:k==='sys'?r.it[5]:k==='q'?+r.e.q:k==='d'?r.d:k==='t'?(r.e.t||''):(r.e.n||'');
+ $('#adminView').innerHTML=h;if(TF.p>PP.length)TF.p='';if(TF.c!==''&&!cats.includes(+TF.c))TF.c='';$('#td').value=TF.d;$('#tp').value=TF.p;$('#tc').value=TF.c;
+ const state=r=>!r.e?['لم يُجرد','#fdf0d5','#7a5200']:Math.abs(r.d)<1e-9?['مطابق','#e3f5e9','#127a3a']:r.d>0?['زيادة','#e3eefb','#0b3d91']:['نقص','#fde4e4','#c00000'];
+ const COLS=[['code','رقم الصنف'],['name','اسم الصنف'],...(hb?[['batch','رقم الدفعة']]:[]),['unit','الوحدة'],['sys','بالنظام'],...PP.map((p,i)=>['p'+(i+1),pName(p,i)]),['q','الفعلي المجمّع'],['d','الفارق'],['st','الحالة'],['t','آخر إدخال'],['note','ملاحظة']];
+ const val=(r,k)=>k==='code'?r.it[2]:k==='name'?r.it[3]:k==='batch'?r.it[9]:k==='unit'?r.it[4]:k==='sys'?r.it[5]:k==='q'?(r.e?+r.e.q:-Infinity):k==='d'?(r.e?r.d:-Infinity):k==='st'?state(r)[0]:k==='t'?(r.e?r.e.t:''):k==='note'?(r.e?r.e.note:''):(r.by[+k.slice(1)]?r.by[+k.slice(1)].q:-Infinity);
  const draw=()=>{
-  const q=norm(TF.q.trim()),terms=q.split(/\s+/).filter(Boolean);
+  const terms=norm(TF.q.trim()).split(/\s+/).filter(Boolean),S=TF.d;
   let l=rows.filter(r=>{
-   if(TF.p&&r.n!=TF.p)return false;
-   if(TF.c!==''&&String(r.it[0])!==TF.c)return false;
-   const df=Math.abs(r.d)>1e-9;
-   if(TF.d==='diff'&&!df)return false; if(TF.d==='plus'&&!(r.d>1e-9))return false; if(TF.d==='minus'&&!(r.d<-1e-9))return false;
-   if(TF.d==='match'&&df)return false; if(TF.d==='note'&&!(r.e.n||'').trim())return false;
-   if(terms.length){const k=norm(r.it[2]+' '+r.it[3]+' '+(r.e.n||''));if(!terms.every(t=>k.includes(t)))return false}
+   if(TF.p&&!r.by[TF.p])return false;if(TF.c!==''&&String(r.it[0])!==String(TF.c))return false;
+   if(S==='todo'){if(r.e)return false}else if(S!=='all'&&!r.e)return false;
+   if(S==='multi'&&r.e.parts.length<2)return false;if(S==='diff'&&Math.abs(r.d)<1e-9)return false;if(S==='plus'&&!(r.d>1e-9))return false;if(S==='minus'&&!(r.d<-1e-9))return false;
+   if(S==='match'&&Math.abs(r.d)>1e-9)return false;if(S==='note'&&!r.e.note.trim())return false;
+   if(terms.length){const k=norm(r.it[2]+' '+r.it[3]+' '+(r.e?r.e.note:''));if(!terms.every(t=>k.includes(t)))return false}
    return true});
-  if(TF.sort){const k=TF.sort,dir=TF.dir;l.sort((a,b)=>{const x=val(a,k),y=val(b,k);const c=(typeof x==='number'&&typeof y==='number')?x-y:String(x).localeCompare(String(y),'ar');return c*dir||String(a.it[2]).localeCompare(String(b.it[2]),undefined,{numeric:true})})}
-  else l.sort((a,b)=>a.it[0]-b.it[0]||String(a.it[1]).localeCompare(b.it[1])||String(a.it[2]).localeCompare(String(b.it[2]),undefined,{numeric:true}));
-  $('#tcount').textContent=l.length===rows.length?rows.length:(l.length+' من '+rows.length);
-  $('#tbl').innerHTML='<tr>'+COLS.map(([k,t])=>`<th data-k="${k}" style="cursor:pointer;white-space:nowrap" title="اضغط للترتيب">${t} ${TF.sort===k?(TF.dir>0?'▲':'▼'):'<span style="opacity:.4">⇅</span>'}</th>`).join('')+'</tr>'+
-   (l.length?l.map(r=>`<tr><td><span class="pill" style="background:${COLORS[r.n-1]}">${r.n}</span> ${esc(r.person)}</td><td style="font-size:12px">${esc(D.cats[r.it[0]])}</td><td class="c">${esc(DC(r.it[2]))}</td><td>${esc(r.it[3])}</td><td class="c ${r.it[5]<0?'neg':''}">${fmt(r.it[5])}</td><td class="c"><b>${fmt(+r.e.q)}</b></td><td class="c" style="color:${r.d>0?'#127a3a':r.d<0?'#c00000':'#888'};font-weight:bold">${r.d>0?'+':''}${fmt(r.d)}</td><td class="c" style="font-size:12px;white-space:nowrap">${r.e.t?new Date(r.e.t).toLocaleString('en-GB',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):''}</td><td style="font-size:12px">${esc(r.e.n||'')}</td></tr>`).join(''):`<tr><td colspan="${COLS.length}" class="c" style="padding:20px;color:#666">لا توجد أصناف مطابقة</td></tr>`);
+  if(TF.sort&&COLS.some(c=>c[0]===TF.sort)){const k=TF.sort,dir=TF.dir;l.sort((a,b)=>{const x=val(a,k),y=val(b,k);const c=x===y?0:(typeof x==='number'&&typeof y==='number')?(x<y?-1:1):String(x).localeCompare(String(y),'ar',{numeric:true});return c*dir||String(a.it[2]).localeCompare(String(b.it[2]),undefined,{numeric:true})})}
+  $('#tcount').textContent=l.length===rows.length?rows.length:(l.length+' من '+rows.length);const lim=l.slice(0,1500);
+  $('#tbl').innerHTML='<tr>'+COLS.map(([k,t])=>`<th data-k="${k}" style="cursor:pointer;white-space:nowrap${k==='q'?';background:#9c6500':''}" title="اضغط للترتيب">${esc(t)} ${TF.sort===k?(TF.dir>0?'▲':'▼'):'<span style="opacity:.4">⇅</span>'}</th>`).join('')+'</tr>'+
+   (l.length?lim.map(r=>{const st=state(r),e=r.e;return `<tr><td class="c">${esc(DC(r.it[2]))}</td><td style="min-width:170px">${esc(hb?(r.it[11]||r.it[3]):r.it[3])}</td>${hb?`<td class="c">${esc([r.it[9],r.it[10]].filter(Boolean).join(' · '))||'—'}</td>`:''}<td class="c">${esc(r.it[4])}</td><td class="c ${r.it[5]<0?'neg':''}">${fmt(r.it[5])}</td>${PP.map((_,i)=>`<td class="c">${r.by[i+1]?fmt(r.by[i+1].q):'—'}</td>`).join('')}<td class="c" style="background:#fffbea;font-size:15px"><b>${e?fmt(+e.q):'—'}</b>${e&&e.fixed?`<div style="font-size:11px;color:#127a3a">✔ مصحّح (كان ${fmt(+e.q0)})</div>`:''}</td><td class="c" style="color:${r.d>0?'#127a3a':r.d<0?'#c00000':'#888'};font-weight:bold" dir="ltr">${e?(r.d>0?'+':'')+fmt(r.d):'—'}</td><td class="c"><span class="st" style="background:${st[1]};color:${st[2]}">${st[0]}</span></td><td class="c" style="font-size:12px;white-space:nowrap">${e&&e.t?new Date(e.t).toLocaleString('en-GB',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):''}</td><td style="font-size:12px">${e?esc(e.note):''}</td></tr>`}).join('')+(l.length>lim.length?`<tr><td colspan="${COLS.length}" class="c" style="color:#666">يعرض أول 1500 من ${l.length} — استخدم البحث أو الفلاتر</td></tr>`:''):`<tr><td colspan="${COLS.length}" class="c" style="padding:20px;color:#666">لا توجد أصناف مطابقة</td></tr>`);
   document.querySelectorAll('#tbl th[data-k]').forEach(th=>th.onclick=()=>{const k=th.dataset.k;if(TF.sort===k){if(TF.dir===1)TF.dir=-1;else{TF.sort='';TF.dir=1}}else{TF.sort=k;TF.dir=1}draw()});
  };
  let tqT;$('#tq').oninput=()=>{clearTimeout(tqT);tqT=setTimeout(()=>{TF.q=$('#tq').value;draw()},200)};
@@ -326,9 +347,8 @@ async function renderTrack(cached){
  $('#td').onchange=()=>{TF.d=$('#td').value;draw()};
  $('#tclear').onclick=()=>{TF.q='';TF.p='';TF.c='';TF.d='';TF.sort='';TF.dir=1;renderTrackFromCache()};
  warnLoad();draw();$('#reload').onclick=renderTrack;
- $('#expAll').onclick=()=>{if(!expOk())return;const out=[['الشخص','التصنيف','المجموعة','رقم الصنف','اسم الصنف',...(hasBatch()?['رقم الدفعة','اللون / المقاس']:[]),'الوحدة','الكمية بالنظام','الكمية الفعلية','الفرق','ملاحظات','وقت الإدخال']];const hb=hasBatch();
-  const xm=rawCountedMap();CONFIG.persons.map((p,i)=>[p.name||('الشخص '+(i+1)),x=>personOfCat(x[0])===i]).concat([['غير موزّع',x=>personOfCat(x[0])<0]]).forEach(([nm,f])=>D.items.filter(f).forEach(x=>{const e=xm[x[2]];
-   out.push([e?e.person:nm,D.cats[x[0]],x[1],DC(x[2]),x[11]||x[3],...(hb?[x[9]||'',x[10]||'']:[]),x[4],x[5],e?+e.q:'',e?(+e.q-x[5]):'',e?e.note:'',e&&e.t?new Date(e.t).toLocaleString('en-GB'):''])}));
+ $('#expAll').onclick=()=>{if(!expOk())return;const out=[['التصنيف','رقم الصنف','اسم الصنف',...(hb?['رقم الدفعة','اللون / المقاس']:[]),'الوحدة','الكمية بالنظام',...PP.map((p,i)=>'جرد '+pName(p,i)),'الفعلي المجمّع','الفرق','الحالة','ملاحظات','آخر إدخال']];
+  rows.forEach(r=>{const x=r.it,e=r.e;out.push([D.cats[x[0]],DC(x[2]),x[11]||x[3],...(hb?[x[9]||'',x[10]||'']:[]),x[4],x[5],...PP.map((_,i)=>r.by[i+1]?r.by[i+1].q:''),e?+e.q:'',e?r.d:'',state(r)[0]+(e&&e.fixed?' (مصحّح بالمراجعة)':''),e?e.note:'',e&&e.t?new Date(e.t).toLocaleString('en-GB'):''])});
   dlCsv(out,'جرد_'+(D.wh||'').replace(/\s+/g,'_')+'_'+new Date().toISOString().slice(0,10)+'.csv')};
 }
 
@@ -362,13 +382,10 @@ function buildXlsx(aoa,sheet,widths,boldRows){
   ['xl/worksheets/sheet1.xml',sh]])}
 function saveXlsx(aoa,name,sheet,widths,boldRows){const b=buildXlsx(aoa,sheet,widths,boldRows),a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1500);toast('تم التصدير')}
 async function ensureCounts(){if(!Object.keys(ALL).length){setSync('wait','جاري التحميل…');await loadAll();setSync('ok','محدّث ✓')}}
-// A count belongs to the item, not to the person: when an item or its category moves to someone else it stays counted
-// with the last quantity, until the person who has it now enters another quantity (theirs always wins).
-let OWN=null,OWN_D=null,OWN_C='';
-function ownerOf(){const k=JSON.stringify(CONFIG.persons.map(p=>p.cats));if(!OWN||OWN_D!==D||OWN_C!==k){const cat={};CONFIG.persons.forEach((p,i)=>p.cats.forEach(x=>{if(cat[x]==null)cat[x]=i+1}));OWN={};D.items.forEach(x=>OWN[x[2]]=cat[x[0]]||0);OWN_D=D;OWN_C=k}return OWN}
-const hasQ=e=>!!e&&e.q!==''&&e.q!=null;
-function rawCountedMap(){const m={},own=ownerOf();CONFIG.persons.forEach((p,i)=>{const its=(ALL[i+1]||{}).items||{};for(const c in its){const e=its[c];if(own[c]!==i+1&&hasQ(e)&&(!m[c]||(e.t||'')>(m[c].t||'')))m[c]={...e,note:e.n||'',n:i+1,person:p.name||('الشخص '+(i+1))}}});
- for(const c in own){const n=own[c],e=n?((ALL[n]||{}).items||{})[c]:null;if(hasQ(e))m[c]={...e,note:e.n||'',n,person:CONFIG.persons[n-1].name||('الشخص '+n)};else if(e&&e.del)delete m[c]}
+const hasQ=e=>!!e&&e.q!==''&&e.q!=null&&isFinite(+e.q);
+// one entry per item: q = sum over everyone (stopped people included), parts = who entered what
+function rawCountedMap(){const m={};people().forEach((p,i)=>{const its=(ALL[i+1]||{}).items||{};for(const c in its){const e=its[c];if(hasQ(e))(m[c]=m[c]||{parts:[]}).parts.push({n:i+1,person:pName(p,i),q:+e.q,t:e.t||'',note:String(e.n||'')})}});
+ for(const c in m){const x=m[c],a=x.parts;x.q=String(+a.reduce((s,y)=>s+y.q,0).toFixed(6));x.t=a.reduce((s,y)=>y.t>s?y.t:s,'');x.n=a[0].n;x.person=a.map(y=>y.person).join(' + ');x.note=a.length===1?a[0].note:a.filter(y=>y.note.trim()).map(y=>y.person+': '+y.note).join(' | ')}
  return m}
 function countedMap(){const m=rawCountedMap();const A=(APPR&&APPR.items)||{};for(const c in m){const a=A[c];if(a&&a.d==='ok'&&(a.t||'')>(m[c].t||'')){m[c]={...m[c],q0:m[c].q,q:String(a.q),fixed:true,fixT:a.t}}}return m}
 const today=()=>new Date().toISOString().slice(0,10);
@@ -382,19 +399,19 @@ async function renderPoints(){
  const all=D.items.map(x=>({x,c:cm[x[2]]||null}));
  const nC=all.filter(r=>r.c).length;
  $('#adminView').innerHTML=`<div class="card"><h2>نقاط الجرد — ${esc(D.wh||'')}</h2>
- <p style="font-size:13px;color:#555;margin:0 0 8px">عمود <b>كمية الجرد</b> يتعبّى تلقائياً من جرد الأشخاص (ومن التصحيحات المعتمدة). صدّر الملف وأدخله في برنامج المخزون${D.software?' ('+esc(D.software)+')':''}.</p>
+ <p style="font-size:13px;color:#555;margin:0 0 8px">عمود <b>كمية الجرد</b> يتعبّى تلقائياً من مجموع جرد كل الأشخاص (ومن التصحيحات المعتمدة). صدّر الملف وأدخله في برنامج المخزون${D.software?' ('+esc(D.software)+')':''}.</p>
  <div class="cards"><div class="kpi"><div class="l">أصناف المستودع</div><div class="v">${D.items.length}</div></div><div class="kpi green"><div class="l">فيها كمية جرد</div><div class="v">${nC}</div></div><div class="kpi"><div class="l">باقي</div><div class="v">${D.items.length-nC}</div></div></div>
  <div style="display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 10px"><button class="btn g" id="npExpC">⬇ تصدير نقطة الجرد — المجرود فقط</button><button class="btn o" id="npExpA">⬇ تصدير — كل الأصناف</button><button class="btn o" id="npRe">↻ تحديث</button></div>
  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px"><input type="search" id="npq" class="inp" style="flex:1;min-width:200px" placeholder="ابحث برقم الصنف أو اسمه…" value="${esc(PF.q)}">
  <select id="nps" class="inp"><option value="counted">المجرود فقط</option><option value="all">كل الأصناف</option><option value="todo">لم يُجرد</option><option value="diff">فيها فرق</option></select>
- <select id="npp" class="inp"><option value="">كل الأشخاص</option>${CONFIG.persons.map((p,i)=>`<option value="${i+1}">${i+1}. ${esc(p.name||'الشخص '+(i+1))}</option>`).join('')}</select></div>
+ <select id="npp" class="inp"><option value="">كل الأشخاص</option>${people().map((p,i)=>`<option value="${i+1}">${i+1}. ${esc(pName(p,i))}</option>`).join('')}</select></div>
  <div style="overflow:auto;max-height:62vh"><table id="nptbl"></table></div></div>`;
  warnLoad();$('#nps').value=PF.show;$('#npp').value=PF.p;
  const draw=()=>{const terms=norm(PF.q.trim()).split(/\s+/).filter(Boolean);
-  const l=all.filter(r=>{if(PF.show==='counted'&&!r.c)return false;if(PF.show==='todo'&&r.c)return false;if(PF.show==='diff'&&!(r.c&&Math.abs(+r.c.q-r.x[5])>1e-9))return false;if(PF.p&&!(r.c&&r.c.n==PF.p))return false;if(terms.length){const k=norm(r.x[2]+' '+r.x[3]);if(!terms.every(t=>k.includes(t)))return false}return true});
+  const l=all.filter(r=>{if(PF.show==='counted'&&!r.c)return false;if(PF.show==='todo'&&r.c)return false;if(PF.show==='diff'&&!(r.c&&Math.abs(+r.c.q-r.x[5])>1e-9))return false;if(PF.p&&!(r.c&&r.c.parts.some(y=>y.n==PF.p)))return false;if(terms.length){const k=norm(r.x[2]+' '+r.x[3]);if(!terms.every(t=>k.includes(t)))return false}return true});
   const lim=l.slice(0,1500);
   $('#nptbl').innerHTML='<tr><th>رقم الصنف</th><th>اسم الصنف</th><th>الوحدة</th><th>الكمية بالنظام</th><th style="background:#9c6500">كمية الجرد</th><th>الفرق</th><th>الشخص</th></tr>'+
-   lim.map(r=>{const d=r.c?(+r.c.q-r.x[5]):null;return `<tr><td class="c">${esc(r.x[8]||r.x[2])}</td><td>${esc(r.x[3])}</td><td class="c">${esc(r.x[4])}</td><td class="c ${r.x[5]<0?'neg':''}">${fmt(r.x[5])}</td><td class="c" style="font-weight:bold;background:#fffbea">${r.c?fmt(+r.c.q)+(r.c.fixed?' <small style="color:#127a3a">✔مصحّح</small>':''):''}</td><td class="c" style="font-weight:bold;color:${d>0?'#127a3a':d<0?'#c00000':'#888'}">${d==null?'':(d>0?'+':'')+fmt(d)}</td><td style="font-size:12px">${r.c?`<span class="pill" style="background:${COLORS[r.c.n-1]}">${r.c.n}</span> ${esc(r.c.person)}`:''}</td></tr>`}).join('')+
+   lim.map(r=>{const d=r.c?(+r.c.q-r.x[5]):null;return `<tr><td class="c">${esc(r.x[8]||r.x[2])}</td><td>${esc(r.x[3])}</td><td class="c">${esc(r.x[4])}</td><td class="c ${r.x[5]<0?'neg':''}">${fmt(r.x[5])}</td><td class="c" style="font-weight:bold;background:#fffbea">${r.c?fmt(+r.c.q)+(r.c.fixed?' <small style="color:#127a3a">✔مصحّح</small>':''):''}</td><td class="c" style="font-weight:bold;color:${d>0?'#127a3a':d<0?'#c00000':'#888'}">${d==null?'':(d>0?'+':'')+fmt(d)}</td><td style="font-size:12px">${r.c?pills(r.c.parts,1):''}</td></tr>`}).join('')+
    (l.length>lim.length?`<tr><td colspan="7" class="c" style="color:#666">يعرض أول 1500 من ${l.length}</td></tr>`:'')+(l.length?'':'<tr><td colspan="7" class="c" style="padding:18px;color:#666">لا توجد أصناف مطابقة</td></tr>')};
  draw();let t;$('#npq').oninput=()=>{clearTimeout(t);t=setTimeout(()=>{PF.q=$('#npq').value;draw()},200)};
  $('#nps').onchange=()=>{PF.show=$('#nps').value;draw()};$('#npp').onchange=()=>{PF.p=$('#npp').value;draw()};$('#npRe').onclick=()=>{ALL={};renderPoints()};
@@ -425,11 +442,8 @@ async function renderCosts(silent){
   if(dv!=null&&Math.abs(dv)>=500)flags.push(['فرق كبير بالقيمة','r']);
   if(Math.abs(d)>=10&&s0!==0&&Math.abs(d)>Math.abs(s0)*0.5)flags.push(['فرق أكبر من 50%','']);
   if(Math.abs(q-Math.round(q))>1e-6||Math.abs(s0-Math.round(s0))>1e-6)flags.push(['كسور — راجع الوحدة','']);
-  if((e.n_note||e.n||'')&&typeof e.n==='string'&&e.n.trim())flags.push(['فيه ملاحظة','']);
-  R.push({fixed:!!e.fixed,q0:e.q0,t:e.t||'',code:c,name:it[3],unit:it[4],cat:D.cats[it[0]],pn:e.n,person:e.person,note:typeof e.n==='string'?e.n:'',s:s0,q,d,cost,sv:cost!=null?Math.max(0,s0)*cost:0,qv:cost!=null?q*cost:0,dv,flags})}
- // e.n is person number in countedMap; note stored in original entry — recover
- R.forEach(r=>{const its=(ALL[r.pn]||{}).items||{};const e=its[r.code];r.note=e&&e.n?String(e.n):'';if(r.note.trim())r.flags.push(['فيه ملاحظة',''])});
- R.forEach(r=>{r.flags=r.flags.filter(f=>!(f[0]==='فيه ملاحظة'&&!r.note.trim())).filter((f,i,a)=>a.findIndex(g=>g[0]===f[0])===i)});
+  if(e.note.trim())flags.push(['فيه ملاحظة','']);
+  R.push({fixed:!!e.fixed,q0:e.q0,t:e.t||'',code:c,name:it[3],unit:it[4],cat:D.cats[it[0]],parts:e.parts,person:e.person,note:e.note,s:s0,q,d,cost,sv:cost!=null?Math.max(0,s0)*cost:0,qv:cost!=null?q*cost:0,dv,flags})}
  const short=R.filter(r=>r.dv!=null&&r.dv<-1e-9),sur=R.filter(r=>r.dv!=null&&r.dv>1e-9),eq=R.filter(r=>Math.abs(r.d)<1e-9);
  const S=a=>a.reduce((x,r)=>x+(r.dv||0),0);const shortV=-S(short),surV=S(sur),net=surV-shortV;
  const money=v=>(Math.round(v*100)/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -469,7 +483,7 @@ async function renderCosts(silent){
   $('#ccount').innerHTML=`${l.length} صنف — عجز <b style="color:#c00000">${money(ls)}</b> · فائض <b style="color:#127a3a">${money(lp)}</b> · الصافي <b style="color:${lp-ls<0?'#c00000':'#127a3a'}">${lp-ls<0?'عجز ':'فائض '}${money(Math.abs(lp-ls))}</b>`;
   l=l.slice().sort((a,b)=>{const x=v(a,CF.sort),y=v(b,CF.sort);return ((typeof x==='number'&&typeof y==='number')?x-y:String(x).localeCompare(String(y),'ar'))*CF.dir});
   $('#ctbl').innerHTML='<tr>'+COLS.map(([k,t])=>`<th data-k="${k}" style="cursor:pointer;white-space:nowrap">${t} ${CF.sort===k?(CF.dir>0?'▲':'▼'):'<span style="opacity:.4">⇅</span>'}</th>`).join('')+'</tr>'+
-   l.map(r=>`<tr><td class="c">${esc(DC(r.code))}</td><td>${esc(r.name)} <small style="color:#777">(${esc(r.unit)})</small></td><td style="font-size:12px"><span class="pill" style="background:${COLORS[r.pn-1]}">${r.pn}</span> ${esc(r.person)}</td><td class="c" style="font-size:12px;white-space:nowrap">${r.t?new Date(r.t).toLocaleString('en-GB',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):''}</td><td class="c ${r.s<0?'neg':''}">${fmt(r.s)}</td><td class="c"><b>${fmt(r.q)}</b></td><td class="c" style="font-weight:bold;color:${r.d>0?'#127a3a':r.d<0?'#c00000':'#888'}">${r.d>0?'+':''}${fmt(r.d)}</td><td class="c">${r.cost==null?'—':money(r.cost)}</td><td class="c">${money(r.sv)}</td><td class="c">${money(r.qv)}</td><td class="c" style="font-weight:bold;color:${(r.dv||0)>0?'#127a3a':(r.dv||0)<0?'#c00000':'#888'}">${r.dv==null?'—':((r.dv>0?'+':'')+money(r.dv))}</td><td class="c">${money(Math.abs(r.dv||0))}</td><td>${r.flags.map(f=>`<span class="flag ${f[1]}">${f[0]}</span>`).join('')}${r.note?`<div style="font-size:11px;color:#555">📝 ${esc(r.note)}</div>`:''}${r.fixed?`<div style="font-size:11px;color:#127a3a">✔ مصحّح بالمراجعة (كان ${fmt(+r.q0)})</div>`:''}</td></tr>`).join('')+(l.length?'':'<tr><td colspan="13" class="c" style="padding:18px;color:#666">لا توجد أصناف</td></tr>');
+   l.map(r=>`<tr><td class="c">${esc(DC(r.code))}</td><td>${esc(r.name)} <small style="color:#777">(${esc(r.unit)})</small></td><td style="font-size:12px">${pills(r.parts,1)}</td><td class="c" style="font-size:12px;white-space:nowrap">${r.t?new Date(r.t).toLocaleString('en-GB',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):''}</td><td class="c ${r.s<0?'neg':''}">${fmt(r.s)}</td><td class="c"><b>${fmt(r.q)}</b></td><td class="c" style="font-weight:bold;color:${r.d>0?'#127a3a':r.d<0?'#c00000':'#888'}">${r.d>0?'+':''}${fmt(r.d)}</td><td class="c">${r.cost==null?'—':money(r.cost)}</td><td class="c">${money(r.sv)}</td><td class="c">${money(r.qv)}</td><td class="c" style="font-weight:bold;color:${(r.dv||0)>0?'#127a3a':(r.dv||0)<0?'#c00000':'#888'}">${r.dv==null?'—':((r.dv>0?'+':'')+money(r.dv))}</td><td class="c">${money(Math.abs(r.dv||0))}</td><td>${r.flags.map(f=>`<span class="flag ${f[1]}">${f[0]}</span>`).join('')}${r.note?`<div style="font-size:11px;color:#555">📝 ${esc(r.note)}</div>`:''}${r.fixed?`<div style="font-size:11px;color:#127a3a">✔ مصحّح بالمراجعة (كان ${fmt(+r.q0)})</div>`:''}</td></tr>`).join('')+(l.length?'':'<tr><td colspan="13" class="c" style="padding:18px;color:#666">لا توجد أصناف</td></tr>');
   document.querySelectorAll('#ctbl th[data-k]').forEach(th=>th.onclick=()=>{const k=th.dataset.k;if(CF.sort===k)CF.dir=-CF.dir;else{CF.sort=k;CF.dir=['name','person'].includes(k)?1:-1}draw()})};
  draw();$('#cv').onchange=()=>{CF.view=$('#cv').value;draw()};$('#ctm').onchange=()=>{CF.tm=$('#ctm').value;if(CF.tm){CF.sort='t';CF.dir=-1;if(CF.view==='review'){CF.view='all';$('#cv').value='all'}}draw()};let t;$('#cq').oninput=()=>{clearTimeout(t);t=setTimeout(()=>{CF.q=$('#cq').value;draw()},200)};
  $('#cExp').onclick=()=>{if(!expOk())return;const out=[['ملخص التكاليف والفروقات — '+(D.wh||'')+' — '+today()],[],['قيمة الرصيد بالنظام (للمجرود)',+R.reduce((x,r)=>x+r.sv,0).toFixed(2)],['قيمة الجرد الفعلي',+R.reduce((x,r)=>x+r.qv,0).toFixed(2)],['إجمالي العجز',-(+shortV.toFixed(2)),short.length+' صنف'],['إجمالي الفائض',+surV.toFixed(2),sur.length+' صنف'],['الصافي',+net.toFixed(2),net<0?'صافي عجز':'صافي فائض'],[],
@@ -493,7 +507,7 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden&&ATAB==='c
 // ================= REVIEWER PAGE =================
 let MYREV={items:{}},MYREV_SHA=null,rvDirty=false,rvSaving=false,rvT=null;
 const RF={q:'',p:'',c:'',s:'todo'};
-function rvKey(){return 'qiwa_rev_w'+W+'_r'+RV}
+function rvKey(){return 'qiwa_rev_w'+ORIG.w+'_r'+RV}
 async function reviewerInit(){
  const me=reviewers()[RV-1];if(!me||RV>3){$('#sub').textContent='رابط غير صحيح';return}
  $('#title').firstChild.textContent='مراجعة الجرد — '+(me.name||('المراجع '+RV));
@@ -529,17 +543,17 @@ async function rvSave(keep){
  rvSaving=false;rvCache();if(rvDirty&&!keep&&$('#sync').classList.contains('ok'))rvSchedule();
 }
 function rvList(){
- const me=reviewers()[RV-1],cm=rawCountedMap(),byCode={};D.items.forEach(x=>byCode[x[2]]=x);
- return Object.keys(cm).filter(c=>byCode[c]&&(me.persons.includes(cm[c].n)||me.persons.includes(ownerOf()[c]))).map(c=>{const it=byCode[c],e=cm[c],r=MYREV.items[c]||null;
-  const stale=r&&(e.t||'')>(r.t||'');return {code:c,cat:it[0],name:it[3],unit:it[4],q:+e.q,note:(((ALL[e.n]||{}).items||{})[c]||{}).n||'',t:e.t||'',pn:e.n,person:e.person,r,stale,k:norm(c+' '+it[3]),appr:(APPR.items||{})[c],_open:!!OPEN[c]}});
+ const cm=rawCountedMap(),byCode={};D.items.forEach(x=>byCode[x[2]]=x);
+ return Object.keys(cm).filter(c=>byCode[c]).map(c=>{const it=byCode[c],e=cm[c],r=MYREV.items[c]||null;
+  const stale=r&&(e.t||'')>(r.t||'');return {code:c,cat:it[0],name:it[3],unit:it[4],q:+e.q,note:e.note,t:e.t||'',parts:e.parts,r,stale,k:norm(c+' '+it[3]),appr:(APPR.items||{})[c],_open:!!OPEN[c]}});
 }
 function rvRender(keepScroll){
  const y=scrollY,fa=document.activeElement&&document.activeElement.id;
  const all=rvList();const st=x=>!x.r?'todo':x.stale?'stale':x.r.s;
  const cnt={todo:0,ok:0,fix:0,stale:0};all.forEach(x=>cnt[st(x)]++);
  const terms=norm(RF.q.trim()).split(/\s+/).filter(Boolean);
- const list=all.filter(x=>(RF.s==='all'||st(x)===RF.s||(RF.s==='todo'&&st(x)==='stale')||TOUCH[x.code])&&(!RF.p||x.pn==RF.p)&&(RF.c===''||x.cat==RF.c)&&terms.every(t=>x.k.includes(t))).sort((a,b)=>a.cat-b.cat||String(a.code).localeCompare(String(b.code),undefined,{numeric:true}));
- const me=reviewers()[RV-1],cats=[...new Set(all.map(x=>x.cat))].sort((a,b)=>a-b);
+ const list=all.filter(x=>(RF.s==='all'||st(x)===RF.s||(RF.s==='todo'&&st(x)==='stale')||TOUCH[x.code])&&(!RF.p||x.parts.some(y=>y.n==RF.p))&&(RF.c===''||x.cat==RF.c)&&terms.every(t=>x.k.includes(t))).sort((a,b)=>a.cat-b.cat||String(a.code).localeCompare(String(b.code),undefined,{numeric:true}));
+ const cats=[...new Set(all.map(x=>x.cat))].sort((a,b)=>a-b);
  const done=cnt.ok+cnt.fix,pct=all.length?Math.round(done*100/all.length):0;
  let h=`<div class="card" style="padding:10px">
  <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;text-align:center;margin-bottom:8px">${[['المجرود',all.length,'var(--navy)'],['باقي',cnt.todo+cnt.stale,'#b7791f'],['✓ صحيح',cnt.ok,'#127a3a'],['✎ مراجعة',cnt.fix,'#c00000']].map(([l,v,c])=>`<div style="border:1px solid var(--line);border-radius:8px;padding:6px 2px"><div style="font-size:11px;color:#555">${l}</div><div style="font-size:19px;font-weight:bold;color:${c}">${v}</div></div>`).join('')}</div>
@@ -547,7 +561,7 @@ function rvRender(keepScroll){
  <div style="display:flex;gap:8px;flex-wrap:wrap">
  <input type="search" id="rq" class="inp" style="flex:1;min-width:180px;font-size:16px" placeholder="ابحث برقم الصنف أو اسمه…" value="${esc(RF.q)}">
  <select id="rs" class="inp"><option value="todo">لم يُراجع (${cnt.todo+cnt.stale})</option><option value="ok">✓ صحيح (${cnt.ok})</option><option value="fix">✎ مراجعة (${cnt.fix})</option><option value="stale">تغيّر بعد المراجعة (${cnt.stale})</option><option value="all">الكل (${all.length})</option></select>
- <select id="rp" class="inp"><option value="">كل الجرّادين</option>${me.persons.map(n=>`<option value="${n}">${n}. ${esc(CONFIG.persons[n-1].name||'الشخص '+n)}</option>`).join('')}</select>
+ <select id="rp" class="inp"><option value="">كل الجرّادين</option>${people().map((p,i)=>`<option value="${i+1}">${i+1}. ${esc(pName(p,i))}</option>`).join('')}</select>
  <select id="rc" class="inp"><option value="">كل التصنيفات</option>${cats.map(c=>`<option value="${c}">${esc(D.cats[c])}</option>`).join('')}</select>
  <button class="btn o" id="rref">↻ تحديث</button></div></div><div id="rlist">`;
  let pc=-1;
@@ -557,7 +571,7 @@ function rvRender(keepScroll){
   const ap=x.appr&&r.s==='fix'?(x.appr.d==='ok'&&x.appr.r==RV?'<span class="flag" style="background:#e3f5e9;color:#127a3a">✔ اعتمد المدير التصحيح</span>':x.appr.d==='no'&&x.appr.r==RV?'<span class="flag r">✖ رفض المدير التصحيح</span>':''):'';
   h+=`<div class="item rv" data-code="${esc(x.code)}" style="grid-template-columns:1fr auto;background:${s==='ok'?'#f1fbf4':s==='fix'?'#fff6f6':s==='stale'?'#fff8e1':'#fff'}">
    <div class="nm"><span class="code">${esc(DC(x.code))}</span> — <span class="name">${esc(x.name)}</span> <span class="unit">(${esc(x.unit)})</span>
-    <div style="font-size:13px;margin-top:4px">الكمية المجرودة: <b style="font-size:17px;color:var(--navy)">${fmt(x.q)}</b> <span class="pill" style="background:${COLORS[x.pn-1]};margin-right:6px">${x.pn}. ${esc(x.person)}</span>${x.note?` <span style="color:#555">📝 ${esc(x.note)}</span>`:''}
+    <div style="font-size:13px;margin-top:4px">الكمية المجرودة: <b style="font-size:17px;color:var(--navy)">${fmt(x.q)}</b> <span style="font-size:12px;margin-right:6px">${pills(x.parts,1)}</span>${x.note?` <span style="color:#555">📝 ${esc(x.note)}</span>`:''}
     ${s==='stale'?`<span class="flag">الجارد عدّل الكمية بعد مراجعتك (كانت ${fmt(+r.cq)})</span>`:''} ${ap}</div></div>
    <div style="display:flex;gap:6px;align-items:center">
     <button class="btn rok" style="background:${s==='ok'?'#127a3a':'#fff'};color:${s==='ok'?'#fff':'#127a3a'};border:2px solid #127a3a;font-size:18px;padding:6px 14px" title="الجرد صحيح">✓</button>
@@ -609,14 +623,14 @@ async function renderApprove(silent){
   const a=(APPR.items||{})[c];const mine=a&&a.r==n&&String(a.q)===String(r.q)&&(a.t||'')>=(r.t||'');
   const status=mine?(a.d==='ok'?'ok':'no'):'pending';const cost=COSTS&&COSTS.items&&COSTS.items[c]?COSTS.items[c].c:null;
   const cq=e?+e.q:null,nq=+r.q,d=cq==null?null:nq-cq;
-  rows.push({code:c,n,name:it[3],unit:it[4],cat:D.cats[it[0]],cq,nq,d,dv:cost!=null&&d!=null?d*cost:null,note:r.n||'',t:r.t,pn:e?e.n:null,person:e?e.person:'',stale,status,a,other:false})}}
+  rows.push({code:c,n,name:it[3],unit:it[4],cat:D.cats[it[0]],cq,nq,d,dv:cost!=null&&d!=null?d*cost:null,note:r.n||'',t:r.t,parts:e?e.parts:[],person:e?e.person:'',stale,status,a,other:false})}}
  // flag items where two reviewers disagree
  const byC={};rows.forEach(r=>(byC[r.code]=byC[r.code]||[]).push(r));Object.values(byC).forEach(g=>{if(g.length>1)g.forEach(r=>r.other=true)});
  const cnt={pending:0,ok:0,no:0};rows.forEach(r=>cnt[r.status]++);
  const money=v=>(Math.round(v*100)/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
  let h=`<div class="card"><h2>اعتماد تصحيحات المراجعة</h2>
  <p style="font-size:13px;color:#555;margin:0 0 8px">أي تصحيح تعتمده يحلّ محل كمية الجارد في «نقاط الجرد» و«التكاليف والفروقات». لو الجارد عدّل الكمية بعد الاعتماد، تُستخدم كميته الأحدث.</p>
- <table style="max-width:760px"><tr><th>المراجع</th><th>✓ صحيح</th><th>✎ مراجعة</th><th>تغيّر بعد المراجعة</th><th>الرابط</th></tr>${RVS.map((r,i)=>`<tr><td>م${i+1}. ${esc(r.name||'المراجع '+(i+1))}</td><td class="c" style="color:#127a3a;font-weight:bold">${stat[i].ok}</td><td class="c" style="color:#c00000;font-weight:bold">${stat[i].fix}</td><td class="c">${stat[i].stale}</td><td class="c">${r.name?'✔':'<small style="color:#888">من «التوزيع والروابط»</small>'}</td></tr>`).join('')}</table></div>
+ <table style="max-width:760px"><tr><th>المراجع</th><th>✓ صحيح</th><th>✎ مراجعة</th><th>تغيّر بعد المراجعة</th><th>الرابط</th></tr>${RVS.map((r,i)=>`<tr><td>م${i+1}. ${esc(r.name||'المراجع '+(i+1))}</td><td class="c" style="color:#127a3a;font-weight:bold">${stat[i].ok}</td><td class="c" style="color:#c00000;font-weight:bold">${stat[i].fix}</td><td class="c">${stat[i].stale}</td><td class="c">${r.name?'✔':'<small style="color:#888">من «الأشخاص والروابط»</small>'}</td></tr>`).join('')}</table></div>
  <div class="card"><div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;align-items:center">
  <select id="as" class="inp"><option value="pending">بانتظار اعتمادك (${cnt.pending})</option><option value="ok">معتمد (${cnt.ok})</option><option value="no">مرفوض (${cnt.no})</option><option value="all">الكل (${rows.length})</option></select>
  <select id="ar" class="inp"><option value="">كل المراجعين</option>${RVS.map((r,i)=>`<option value="${i+1}">م${i+1}. ${esc(r.name||'المراجع '+(i+1))}</option>`).join('')}</select>
@@ -628,7 +642,7 @@ async function renderApprove(silent){
  const draw=()=>{const l=vis();$('#aall').style.display=AF.s==='pending'&&l.some(r=>!r.stale)?'':'none';$('#aall').textContent='✔ اعتماد كل الظاهر ('+l.filter(r=>!r.stale).length+')';delete $('#aall').dataset.arm;
   $('#atbl').innerHTML='<tr><th>رقم</th><th>الصنف</th><th>الجارد</th><th>كمية الجارد</th><th>المراجع</th><th style="background:#9c6500">الكمية الصحيحة</th><th>الفرق</th><th>قيمة الفرق</th><th>السبب</th><th>القرار</th></tr>'+
   l.map(r=>`<tr data-c="${esc(r.code)}" data-n="${r.n}" style="background:${r.status==='ok'?'#f1fbf4':r.status==='no'?'#f6f6f6':r.stale?'#fff8e1':''}"><td class="c">${esc(DC(r.code))}</td><td>${esc(r.name)} <small style="color:#777">(${esc(r.unit)})</small>${r.other?' <span class="flag">مراجعان مختلفان</span>':''}${r.stale?' <span class="flag">الجارد عدّل الكمية بعد المراجعة</span>':''}</td>
-   <td style="font-size:12px">${r.pn?`<span class="pill" style="background:${COLORS[r.pn-1]}">${r.pn}</span> ${esc(r.person)}`:'—'}</td><td class="c"><b>${r.cq==null?'—':fmt(r.cq)}</b></td>
+   <td style="font-size:12px">${r.parts.length?pills(r.parts,1):'—'}</td><td class="c"><b>${r.cq==null?'—':fmt(r.cq)}</b></td>
    <td style="font-size:12px">م${r.n}. ${esc(RVS[r.n-1].name||'')}</td><td class="c" style="font-weight:bold;background:#fffbea;font-size:15px">${fmt(r.nq)}</td>
    <td class="c" style="font-weight:bold;color:${r.d>0?'#127a3a':r.d<0?'#c00000':'#888'}">${r.d==null?'':(r.d>0?'+':'')+fmt(r.d)}</td><td class="c">${r.dv==null?'—':(r.dv>0?'+':'')+money(r.dv)}</td>
    <td style="font-size:12px">${esc(r.note)}</td>
@@ -804,7 +818,7 @@ async function renderUpload(){
   '<button class="btn o upPick" data-w="new" style="margin:10px 0">➕ مستودع جديد — اختر ملفه</button>'}
  ${D?`<span style="font-size:13px;color:#555;margin-right:10px">آخر تقرير: ${esc(D.file||'')} — ${esc(D.date||'')}${D.software?' — '+esc(D.software):''}</span>`:''}
  <div id="upRes"></div></div>${D?`<div class="card" id="clrCard" style="border-color:#e0b4b4"><h2 style="color:#c00000">🗑 مسح الجرد السابق — ${esc(whName())}</h2>
- <p style="font-size:14px;margin:0 0 8px">يمسح كل الكميات اللي أدخلها الأشخاص والمراجعات والاعتمادات في <b>${esc(whName())}</b> فقط، ويبدأ الجرد من الصفر. التقرير والأشخاص والتوزيع والروابط تبقى كما هي.</p>
+ <p style="font-size:14px;margin:0 0 8px">يمسح كل الكميات اللي أدخلها كل الأشخاص (حتى الموقوفين) والمراجعات والاعتمادات في <b>${esc(whName())}</b> فقط، ويبدأ الجرد من الصفر. التقرير والأشخاص والروابط تبقى كما هي.</p>
  <button class="btn o" id="clrOpen" style="color:#c00000;border-color:#c00000">مسح الجرد السابق…</button><div id="clrBox"></div></div>`:''}`;
  if($('#clrOpen'))$('#clrOpen').onclick=clrAsk;
  document.querySelectorAll('[name=upm]').forEach(e=>e.onchange=()=>{SETTINGS.upMode=e.value;UP=null;UPT=null;renderUpload()});
@@ -831,14 +845,14 @@ async function clrAsk(){const b=$('#clrOpen'),box=$('#clrBox');b.disabled=true;b
   if(!await clrOk($('#clrTel').value)){m('<span class="neg">رقم الجوال غير صحيح. ما انمسح شيء.</span>');g.disabled=false;return}
   try{const k=await clearCount(m);ALL={};APPR={items:{}};APPR_SHA=null;REVS={};box.innerHTML=`<p style="color:#127a3a;font-weight:bold;margin:10px 0 0">✔ انمسح جرد ${k} صنف من ${esc(whName())}، وانحفظت منه نسخة احتياطية. خلّ الأشخاص يحدّثون صفحاتهم ويبدؤون من جديد.</p>`}
   catch(e){m('<span class="neg">ما اكتمل المسح: '+esc(e.message)+' — اضغط الزر مرة ثانية.</span>');g.disabled=false}}}
-async function clearCount(m){m('جاري حفظ نسخة احتياطية…');const at=new Date().toISOString(),old={},files=[];
- for(let i=1;i<=10;i++)files.push(`counts/p${i}.json`);for(let i=1;i<=3;i++)files.push(`reviews/r${i}.json`);files.push('reviews/approvals.json');
+async function clearCount(m){m('جاري حفظ نسخة احتياطية…');await loadAll();if(LOAD_ERR)throw new Error('تعذّر تحميل الجرد');const at=new Date().toISOString(),old={},files=people().map((_,i)=>cpath(i)),nC=files.length;
+ for(let i=1;i<=3;i++)files.push(`reviews/r${i}.json`);files.push('reviews/approvals.json');
  await Promise.all(files.map(async f=>{old[f]=await ghGet(f)}));
- const has=f=>old[f].data&&Object.keys(old[f].data.items||{}).length>0;const all=new Set();files.slice(0,10).forEach(f=>{if(has(f))for(const c in old[f].data.items)if(hasQ(old[f].data.items[c]))all.add(c)});
+ const has=f=>old[f].data&&Object.keys(old[f].data.items||{}).length>0;const all=new Set();files.slice(0,nC).forEach(f=>{if(has(f))for(const c in old[f].data.items)if(hasQ(old[f].data.items[c]))all.add(c)});
  if(files.some(has))await ghPut(`archive/${at.replace(/[:.]/g,'-')}.json`,{at,wh:D.wh,date:D.date,config:CONFIG,files:Object.fromEntries(files.filter(has).map(f=>[f,old[f].data]))},null,'نسخة احتياطية قبل مسح جرد '+whName());
  m('جاري المسح…');
  // every person's and reviewer's file is written (even if empty) so that a phone with the old count notices the clearing
- for(const f of files){const n=+(f.match(/counts\/p(\d+)/)||[])[1];if(n>CONFIG.persons.length&&!old[f].sha)continue;let sha=old[f].sha;
+ for(const f of files){let sha=old[f].sha;
   for(let t=0;;t++){try{await ghPut(f,{items:{},reset:at,updated:at},sha,'مسح جرد '+whName());break}catch(e){if(!e.conflict||t>3)throw e;sha=(await ghGet(f)).sha}}}
  return all.size}
 function upPreview(){
@@ -900,10 +914,10 @@ async function upSave(){
    const removed=old?old.items.filter(x=>!nd.items.some(y=>y[2]===x[2])).length:0,added=old?nd.items.filter(y=>!old.items.some(x=>x[2]===y[2])).length:nd.items.length,changed=old?nd.items.filter(y=>{const o=old.items.find(x=>x[2]===y[2]);return o&&Math.abs(o[5]-y[5])>1e-9}).length:0;
    await ghPut('data.json',nd,cur.sha,'تقرير المخزون '+t.x.name);t.nd=nd;sum.push(`<b>${esc(t.x.name)}</b>: ${nd.items.length} صنف${old?` — تغيّرت كمية ${changed}، جديد ${added}، اختفى من التقرير ${removed}${removed?' (جردها محفوظ لكن ما يظهر إلا إذا رجعت في تقرير لاحق)':''}`:''}`)}
   W=saveW;SETTINGS.software=UP.software;if(UP.sig)SETTINGS.mappings[UP.sig]=UP.an.map;SETTINGS.updated=new Date().toISOString();
-  try{SETTINGS_SHA=await ghPut('/settings.json',SETTINGS,SETTINGS_SHA,'إعدادات الجرد')}catch(e){if(e.conflict){const r=await ghGet('/settings.json');SETTINGS_SHA=await ghPut('/settings.json',{...(r.data||{}),...SETTINGS,warehouses:SETTINGS.warehouses},r.sha,'إعدادات الجرد')}else throw e}
+  try{SETTINGS_SHA=await ghPut('/settings.json',SETTINGS,SETTINGS_SHA,'إعدادات الجرد')}catch(e){if(e.conflict){const r=await ghGet('/settings.json');SETTINGS_SHA=await ghPut('/settings.json',(()=>{const rw=((r.data||{}).warehouses)||[];SETTINGS.warehouses=[...rw.map(x=>({...(SETTINGS.warehouses.find(y=>y.id==x.id)||{}),...x})),...SETTINGS.warehouses.filter(y=>!rw.some(x=>x.id==y.id))];return {...(r.data||{}),...SETTINGS}})(),r.sha,'إعدادات الجرد')}else throw e}
   let opened=true;try{await openWh(targets[0].x.id,targets[0].nd)}catch(e){opened=false}
   msg('<span style="color:#127a3a">✔ تم الحفظ</span>');
-  $('#upRes').insertAdjacentHTML('beforeend',`<div class="card" style="background:#f1fbf4"><h2>✔ تم تحديث الجرد</h2>${sum.map(x=>'<div>'+x+'</div>').join('')}<p style="font-size:13px">الخطوة التالية: افتح «التوزيع والروابط» ووزّع الأقسام على الأشخاص وأرسل لهم الروابط.</p><button class="btn" id="upGo" style="font-size:16px;padding:11px 18px">متابعة للتوزيع والروابط ←</button>${upMode()==='each'?' <button class="btn g" id="upNext">📂 رفع ملف مستودع ثاني</button>':''}</div>`);
+  $('#upRes').insertAdjacentHTML('beforeend',`<div class="card" style="background:#f1fbf4"><h2>✔ تم تحديث الجرد</h2>${sum.map(x=>'<div>'+x+'</div>').join('')}<p style="font-size:13px">الخطوة التالية: افتح «الأشخاص والروابط»، أضف الأشخاص وأرسل لكل واحد رابطه.</p><button class="btn" id="upGo" style="font-size:16px;padding:11px 18px">متابعة للأشخاص والروابط ←</button>${upMode()==='each'?' <button class="btn g" id="upNext">📂 رفع ملف مستودع ثاني</button>':''}</div>`);
   if($('#upNext'))$('#upNext').onclick=()=>{UP=null;UPT=null;renderUpload();scrollTo(0,0)};
   $('#upGo').onclick=()=>{if(opened){document.querySelector('#adminTabs [data-t=assign]').click();scrollTo(0,0)}else{location.hash='w='+encodeURIComponent(targets[0].x.id);location.reload()}};
   $('#upGo').closest('.card').scrollIntoView({block:'center'});
@@ -915,20 +929,26 @@ function dlCsv(rows,name){const csv='\ufeff'+rows.map(r=>r.map(v=>{const num=typ
 
 // ---------- WORKER ----------
 let MINE=[],MYCATS=[],COUNTS={items:{}},CSHA=null,dirty=false,saving=false,saveT=null;
-const LKEY=()=>'qiwa_cache_w'+W+'_p'+P;
-// OTH: quantities entered by the people who had these items before (latest one per item)
+const LKEY=()=>'qiwa_cache_w'+ORIG.w+'_p'+P;
+// OTH: what the other people entered for each item (as of the last refresh); it is added to mine
 let OTH={};
-const eff=c=>{const s=COUNTS.items[c];return hasQ(s)?s:(s&&s.del)?null:(OTH[c]||null)};
-const counted=it=>!!eff(it.code);
-async function loadOthers(){const o={},mine=new Set(D.items.filter(x=>CONFIG.persons[P-1].cats.includes(x[0])).map(x=>String(x[2])));
- try{await Promise.all(CONFIG.persons.map(async(p,i)=>{if(i+1===P)return;const its=((await ghGet(`counts/p${i+1}.json`)).data||{}).items||{};for(const c in its){const e=its[c];if(mine.has(c)&&hasQ(e)&&(!o[c]||(e.t||'')>(o[c].t||'')))o[c]={q:e.q,n:e.n||'',t:e.t,by:p.name||('الشخص '+(i+1))}}}));OTH=o}
- catch(e){toast('تعذّر تحميل جرد الأشخاص السابقين — اضغط تحديث')}}
+const mineQ=c=>{const s=COUNTS.items[c];return hasQ(s)?s:null};
+const counted=it=>!!mineQ(it.code);
+const totQ=c=>+((mineQ(c)?+mineQ(c).q:0)+(OTH[c]?OTH[c].q:0)).toFixed(6);
+const othTxt=c=>{const o=OTH[c];if(!o)return '';return `غيرك: ${esc(o.by.join('، '))}${mineQ(c)?` — المجموع <b>${fmt(totQ(c))}</b>`:''}`};
+async function loadOthers(){const o={};
+ try{await Promise.all(people().map(async(p,i)=>{if(i===ME)return;const its=((await ghGet(cpath(i))).data||{}).items||{};for(const c in its)if(hasQ(its[c])){const x=o[c]=o[c]||{q:0,by:[]};x.q=+(x.q+ +its[c].q).toFixed(6);x.by.push(pName(p,i)+' '+fmt(+its[c].q))}}));OTH=o}
+ catch(e){toast('تعذّر تحميل جرد بقية الأشخاص — اضغط تحديث')}}
+const loadMine=()=>{MYCATS=allCats();MINE=D.items.map(x=>({cat:x[0],grp:x[1],code:x[2],name:x[3],nm:x[11]||x[3],v:vlab(x[9],x[10]),unit:x[4],sys:x[5],k:norm(x[2]+' '+x[3])}))};
 async function workerInit(){
- const me=CONFIG.persons[P-1];if(!me){$('#sub').textContent='رابط غير صحيح';return}
- MYCATS=me.cats.slice().sort((a,b)=>a-b);
- MINE=D.items.filter(x=>MYCATS.includes(x[0])).map(x=>({cat:x[0],grp:x[1],code:x[2],name:x[3],nm:x[11]||x[3],v:vlab(x[9],x[10]),unit:x[4],sys:x[5],k:norm(x[2]+' '+x[3])}));
- $('#title').firstChild.textContent='جرد '+(D.wh||'')+' — '+(me.name||('الشخص '+P));
- $('#sub').textContent=`الشخص رقم ${P} — ${MYCATS.length} تصنيف — رصيد النظام بتاريخ ${D.date}`;
+ const me=people()[ME];
+ if(!me){let lc=null;try{lc=JSON.parse(localStorage.getItem(LKEY())||'null')}catch(e){}if(lc&&lc.pending){await pull();if(dirty)await doSave()}$('#sub').textContent='هذا الرابط غير موجود أو أوقفه المدير — اطلب رابطًا جديدًا';$('#menuBtn').style.setProperty('display','none','important');return}
+ $('#title').firstChild.textContent='جرد '+(D.wh||'')+' — '+pName(me,ME);
+ if(ME>=CONFIG.persons.length){// stopped: send whatever is still on this phone, then say so
+  $('#menuBtn').style.setProperty('display','none','important');await pull();if(dirty)await doSave();
+  $('#sub').textContent=dirty?'المدير أوقف هذا الرابط. باقي إدخال ما انرفع — خلّ الصفحة مفتوحة لين يرجع الإنترنت':'المدير أوقف هذا الرابط. جردك محفوظ ومحسوب';return}
+ loadMine();
+ $('#sub').textContent=`كل أصناف المستودع (${MINE.length}) — رصيد النظام بتاريخ ${D.date}`;
  $('#workerBar').style.display='block';$('#workerView').style.display='flex';
  await pull();render();
  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden'&&dirty)doSave(true)});
@@ -942,7 +962,7 @@ function mergeInto(base,other){for(const c in other.items){const o=other.items[c
 async function pull(){
  setSync('wait','جاري التحميل…');await loadOthers();
  let local=null;try{local=JSON.parse(localStorage.getItem(LKEY())||'null')}catch(e){}
- try{const r=await ghGet(`counts/p${P}.json`);COUNTS=r.data||{items:{}};CSHA=r.sha;
+ try{const r=await ghGet(MYFILE());COUNTS=r.data||{items:{}};CSHA=r.sha;
   if(local&&local.pending&&afterReset(local,COUNTS)){mergeInto(COUNTS,local);dirty=true;scheduleSave(300)}else setSync('ok','محفوظ في GitHub ✓')}
  catch(e){if(local){COUNTS=local;dirty=!!local.pending}setSync('err','غير متصل — يُحفظ في الجهاز مؤقتاً')}
  COUNTS.items=COUNTS.items||{};
@@ -955,17 +975,17 @@ async function doSave(keep){
  clearTimeout(saveT);saveT=null;
  if(!dirty)return; if(saving){if(!keep)scheduleSave(5000);return}
  saving=true;setSync('wait','جاري الحفظ في GitHub…');
- const me=CONFIG.persons[P-1];
+ const me=people()[ME]||{};
  const payload=()=>({person:P,name:me.name||'',items:COUNTS.items,...(COUNTS.reset?{reset:COUNTS.reset}:{}),updated:new Date().toISOString()});
  const msg=`جرد ${me.name||'الشخص '+P}`;
  const fail=e=>{dirty=true;
   if(e.auth){setSync('err','المفتاح غير صالح — كلّم المدير');toast('تعذّر الحفظ: المفتاح غير صالح أو منتهي. الإدخالات محفوظة في جهازك.')}
   else if(e.rate){setSync('err','GitHub مشغول — يُحفظ بعد دقيقتين');scheduleSave(120000)}
   else{setSync('err','غير متصل — محفوظ في الجهاز مؤقتاً');scheduleSave(30000)}};
- try{dirty=false;CSHA=await ghPut(`counts/p${P}.json`,payload(),CSHA,msg,keep);lastSaveAt=Date.now();setSync('ok','محفوظ في GitHub ✓')}
+ try{dirty=false;CSHA=await ghPut(MYFILE(),payload(),CSHA,msg,keep);lastSaveAt=Date.now();setSync('ok','محفوظ في GitHub ✓')}
  catch(e){dirty=true;
-  if(e.conflict){try{const r=await ghGet(`counts/p${P}.json`);const cleared=!!(r.data&&r.data.reset&&r.data.reset!==COUNTS.reset);if(cleared){afterReset(COUNTS,r.data);await loadOthers();render();toast('المدير مسح الجرد السابق — ابدأ الجرد من جديد')}if(r.data){for(const[c,o]of Object.entries(r.data.items||{})){const m=COUNTS.items[c];if(!m||(o.t||'')>(m.t||''))COUNTS.items[c]=o}}CSHA=r.sha;
-    dirty=false;CSHA=await ghPut(`counts/p${P}.json`,payload(),CSHA,msg,keep);lastSaveAt=Date.now();setSync('ok','محفوظ في GitHub ✓')}catch(e2){fail(e2)}}
+  if(e.conflict){try{const r=await ghGet(MYFILE());const cleared=!!(r.data&&r.data.reset&&r.data.reset!==COUNTS.reset);if(cleared){afterReset(COUNTS,r.data);await loadOthers();render();toast('المدير مسح الجرد السابق — ابدأ الجرد من جديد')}if(r.data){for(const[c,o]of Object.entries(r.data.items||{})){const m=COUNTS.items[c];if(!m||(o.t||'')>(m.t||''))COUNTS.items[c]=o}}CSHA=r.sha;
+    dirty=false;CSHA=await ghPut(MYFILE(),payload(),CSHA,msg,keep);lastSaveAt=Date.now();setSync('ok','محفوظ في GitHub ✓')}catch(e2){fail(e2)}}
   else fail(e);
  }
  saving=false;cacheLocal();
@@ -975,8 +995,9 @@ function render(){
  const q=norm($('#q').value.trim()),f=$('#filter').value,terms=q.split(/\s+/).filter(Boolean);
  let list=MINE.filter(it=>terms.every(t=>it.k.includes(t)));
  if(f==='todo')list=list.filter(it=>!counted(it));
+ if(f==='none')list=list.filter(it=>!counted(it)&&!OTH[it.code]);
  if(f==='done')list=list.filter(counted);
- if(f==='diff')list=list.filter(it=>counted(it)&&Math.abs(+eff(it.code).q-it.sys)>1e-9);
+ if(f==='diff')list=list.filter(it=>counted(it)&&Math.abs(totQ(it.code)-it.sys)>1e-9);
  if(f==='neg')list=list.filter(it=>it.sys<0);
  const by={};MINE.forEach(it=>{(by[it.cat]=by[it.cat]||{t:0,d:0}).t++;if(counted(it))by[it.cat].d++});
  $('#nav').innerHTML=MYCATS.filter(c=>by[c]).map(c=>`<a data-c="${c}" class="${by[c].d===by[c].t?'done':''}"><span>${esc(D.cats[c])}</span><span class="c">${by[c].d}/${by[c].t}</span></a>`).join('');
@@ -989,33 +1010,33 @@ function render(){
  list.forEach(it=>{
   if(it.cat!==pc){h+=`<div class="cat" id="cat${it.cat}">${esc(D.cats[it.cat])}</div>`;pc=it.cat;pg=null}
   if(it.grp!==pg){h+=`<div class="grp">${esc(it.grp)} <span>(${gc[it.cat+'|'+it.grp]})</span></div>`;pg=it.grp}
-  const own=COUNTS.items[it.code]||{},s=eff(it.code)||own,c=counted(it),d=c?(+s.q-it.sys):null;
+  const s=COUNTS.items[it.code]||{},c=counted(it),d=c?+(totQ(it.code)-it.sys).toFixed(6):null;
   h+=`<div class="item ${c?'counted':''}" data-code="${esc(it.code)}">
-   <div class="nm"><span class="code">${esc(DC(it.code))}</span> — <span class="name">${esc(it.nm)}</span>${it.v?` <span class="batch">${esc(it.v)}</span>`:''} <span class="unit">(${esc(it.unit)})</span>${c&&s.t?`<span class="when">✓ ${s.by?'جرده '+esc(s.by)+' ':''}${new Date(s.t).toLocaleString('en-GB',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</span>`:''}</div>
+   <div class="nm"><span class="code">${esc(DC(it.code))}</span> — <span class="name">${esc(it.nm)}</span>${it.v?` <span class="batch">${esc(it.v)}</span>`:''} <span class="unit">(${esc(it.unit)})</span>${c&&s.t?`<span class="when">✓ ${new Date(s.t).toLocaleString('en-GB',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</span>`:''}${OTH[it.code]?`<span class="oth">${othTxt(it.code)}</span>`:''}</div>
    <div class="sys ${it.sys<0?'neg':''}"><small>بالنظام</small>${fmt(it.sys)}</div>
-   <div class="qc"><input class="q" type="text" inputmode="decimal" autocomplete="off" placeholder="الفعلي" value="${c?esc(s.q):''}"></div>
+   <div class="qc"><input class="q" type="text" inputmode="decimal" autocomplete="off" placeholder="${people().length>1?'جردي':'الفعلي'}" value="${c?esc(s.q):''}"></div>
    <div class="diff ${d==null?'':Math.abs(d)<1e-9?'z':d>0?'p':'m'}">${d==null?'':(d>0?'+':'')+fmt(d)}</div>
-   <div class="note"><input class="n" placeholder="ملاحظة (تالف، مكان مختلف…)" value="${esc(own.n||s.n||'')}"></div></div>`});
+   <div class="note"><input class="n" placeholder="ملاحظة (تالف، مكان مختلف…)" value="${esc(s.n||'')}"></div></div>`});
  $('#main').innerHTML=h||'<div class="empty">لا توجد أصناف مطابقة</div>';
 }
-function updStats(shown){const done=MINE.filter(counted),dif=done.filter(it=>Math.abs(+eff(it.code).q-it.sys)>1e-9);
+function updStats(shown){const done=MINE.filter(counted),dif=done.filter(it=>Math.abs(totQ(it.code)-it.sys)>1e-9);
  $('#pbar').style.width=(MINE.length?done.length*100/MINE.length:0)+'%';
- $('#stat').innerHTML=`<span>تم جرد <b>${done.length}</b> من <b>${MINE.length}</b></span><span>فيها فرق: <b class="neg">${dif.length}</b></span>`+(shown!=null?`<span>المعروض: <b>${shown}</b></span>`:'');
+ $('#stat').innerHTML=`<span>تم جرد <b>${done.length}</b> من <b>${MINE.length}</b></span><span>فيها فرق: <b class="neg">${dif.length}</b></span>`+(people().length>1?`<span>مجرود من الكل: <b>${MINE.filter(it=>counted(it)||OTH[it.code]).length}</b></span>`:'')+(shown!=null?`<span>المعروض: <b>${shown}</b></span>`:'')+(people().length>1?'<span style="color:#9c6500">اكتب العدد اللي شفته أنت فقط — جرد الباقين ينجمع تلقائياً</span>':'');
  const by={};MINE.forEach(it=>{(by[it.cat]=by[it.cat]||{t:0,d:0}).t++;if(counted(it))by[it.cat].d++});
  document.querySelectorAll('#nav a').forEach(a=>{const b=by[a.dataset.c];a.querySelector('.c').textContent=b.d+'/'+b.t;a.classList.toggle('done',b.d===b.t)})}
 $('#main').addEventListener('input',e=>{const row=e.target.closest('.item');if(!row)return;const code=row.dataset.code,s=COUNTS.items[code]=COUNTS.items[code]||{};
  if(e.target.classList.contains('q')){const v=normNum(e.target.value);if(v!==e.target.value)e.target.value=v;
-  if(v!==''&&!/^-?\d+(\.\d+)?$/.test(v)){e.target.style.borderColor='#c00000';return}e.target.style.borderColor='';s.q=v;s.t=new Date().toISOString();if(OTH[code]){if(v==='')s.del=1;else delete s.del;if(s.n==null)s.n=OTH[code].n;const w=row.querySelector('.when');if(w)w.remove()}const it=MINE.find(x=>String(x.code)===code),c=s.q!=='',d=c?(+s.q-it.sys):null;
+  if(v!==''&&!/^-?\d+(\.\d+)?$/.test(v)){e.target.style.borderColor='#c00000';return}e.target.style.borderColor='';s.q=v;s.t=new Date().toISOString();delete s.del;const it=MINE.find(x=>String(x.code)===code),c=s.q!=='',d=c?+(totQ(code)-it.sys).toFixed(6):null;const ot=row.querySelector('.oth');if(ot)ot.innerHTML=othTxt(code);
   row.classList.toggle('counted',c);const de=row.querySelector('.diff');de.className='diff '+(d==null?'':Math.abs(d)<1e-9?'z':d>0?'p':'m');de.textContent=d==null?'':(d>0?'+':'')+fmt(d)}
- if(e.target.classList.contains('n')){if(!hasQ(s)&&!s.del&&OTH[code]){s.q=OTH[code].q;s.t=OTH[code].t}s.n=e.target.value;s.t=s.t||new Date().toISOString()}
- if((s.q===''||s.q==null)&&!s.n){COUNTS.items[code]={q:'',n:'',t:new Date().toISOString(),...(OTH[code]?{del:1}:{})}}
+ if(e.target.classList.contains('n')){s.n=e.target.value;s.t=s.t||new Date().toISOString()}
+ if((s.q===''||s.q==null)&&!s.n){COUNTS.items[code]={q:'',n:'',t:new Date().toISOString()}}
  dirty=true;cacheLocal();setSync('wait','محفوظ في الجهاز — يُرفع لـ GitHub خلال دقيقة أو دقيقتين');scheduleSave();clearTimeout(window._st);window._st=setTimeout(()=>updStats(),400)});
 $('#main').addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.classList.contains('q')){e.preventDefault();const all=[...document.querySelectorAll('input.q')],i=all.indexOf(e.target);if(all[i+1]){all[i+1].focus();all[i+1].select()}}});
 let tq;$('#q').addEventListener('input',()=>{clearTimeout(tq);tq=setTimeout(()=>{render();scrollTo(0,0)},200)});
 $('#filter').onchange=()=>{render();scrollTo(0,0)};
 $('#menuBtn').onclick=()=>$('#nav').classList.toggle('open');
-$('#refreshBtn').onclick=async()=>{if(dirty){await doSave()}const nd=await ghGet('data.json').catch(()=>null);if(nd&&nd.data)D=nd.data;const c=await ghGet('config.json').catch(()=>null);if(c&&c.data){CONFIG=c.data;CONFIG_SHA=c.sha}await workerReinit()};
-async function workerReinit(){const me=CONFIG.persons[P-1];if(!me){location.reload();return}MYCATS=me.cats.slice().sort((a,b)=>a-b);MINE=D.items.filter(x=>MYCATS.includes(x[0])).map(x=>({cat:x[0],grp:x[1],code:x[2],name:x[3],nm:x[11]||x[3],v:vlab(x[9],x[10]),unit:x[4],sys:x[5],k:norm(x[2]+' '+x[3])}));await pull();render();toast('تم التحديث')}
+$('#refreshBtn').onclick=async()=>{if(dirty){await doSave()}try{const st=await ghGet('/settings.json');if(st.data)SETTINGS={...SETTINGS,...st.data}}catch(e){}const nd=await ghGet('data.json').catch(()=>null);if(nd&&nd.data){D=nd.data;D.wh=whName()||D.wh}const c=await ghGet('config.json').catch(()=>null);if(c&&c.data){CONFIG=c.data;CONFIG_SHA=c.sha}await workerReinit()};
+async function workerReinit(){findMe();if(ME<0||ME>=CONFIG.persons.length){location.reload();return}loadMine();await pull();render();toast('تم التحديث')}
 if(!ADMIN)$('#menuBtn').style.display='';else $('#menuBtn').remove();
 boot();
 </script>
